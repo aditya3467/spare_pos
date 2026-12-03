@@ -135,3 +135,19 @@ Owners can add staff, edit details, reset passwords, activate/deactivate account
 The app now has a web manifest, branded normal/maskable icons, browser installation controls, an online/offline indicator and a generic offline fallback. Only explicit public static files are cached; PHP pages, API responses and shop data remain network-only. No offline transactions or sync are implemented. Serve `public/` over HTTPS (localhost works for development) and bump `VERSION` in `public/service-worker.js` whenever shell assets change. [PWA deployment and test guide](docs/pwa.md) lists files, headers, scope/cache rules, browser results and manual native-device checks.
 
 For one-time goods in POS 2.0, run `php database/migrations/sales-custom-items.php` after the sales migration and before serving the updated application. The migration creates an empty invoice-line table and its immutability triggers. Custom goods use entered cost and the existing invoice tax, discount and customer credit rules.
+
+### SaaS shop administration
+
+Apply `php database/migrations/shop-features.php` to the SaaS database before using this branch with an existing installation. The migration adds an empty table for per-shop feature settings. Existing shops start with all features enabled. Fresh installations get the table through the base schema.
+
+Sign in as superadmin to open **Platform overview**. Use **Shops** to provision shops and manage their features. Use the existing `php database/seeders/create-user.php` CLI script to provision the first superadmin if needed. Creating a shop provisions its owner and seeds its categories and bike catalogue. The owner can then configure invoice settings and manage staff.
+
+Shop feature settings apply alongside staff permissions. Turning off POS blocks new checkout while preserving access to existing invoices for users who have it. Turning off manual inventory operations leaves automatic checkout stock movements available. Billing subscriptions and online sign-up are outside this setup.
+
+### Camera barcode scanning
+
+Use **Scan Barcode** in Add Product, Edit Product, or Stock In. The existing nullable `products.barcode` string and unique `(shop_id, barcode)` index are reused. On older databases, `php database/migrations/product-barcodes.php` checks the schema and adds missing barcode structure without rewriting products.
+
+Camera access needs an HTTPS origin on mobile. Localhost can also be used in a desktop browser. The scanner uses the vendored [ZXing for JS 0.21.3](https://github.com/zxing-js/library/tree/v0.21.3) browser bundle and its [Apache 2.0 license and third-party notices](public/assets/vendor/zxing/LICENSE). Frames are decoded in the browser. Manual barcode entry works without camera access.
+
+To check on a phone, sign in to a test shop over HTTPS. Scan a printed barcode in Add Product, save, then reopen the product in Edit Product and verify the barcode. Scan it in Stock In, verify the SKU and quantity, and explicitly confirm a test receipt. Scan an unknown label, open Add New Product, and confirm the barcode is prefilled. Close the dialog or leave the page while scanning to verify the camera indicator turns off. Repeat from the installed PWA.

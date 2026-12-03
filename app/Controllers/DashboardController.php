@@ -7,6 +7,7 @@ use DateTimeZone;
 final class DashboardController extends Controller {
     public function index(): void {
         $user=current_user();
+        if ($user['role'] === 'superadmin') redirect('/platform');
         $days=filter_var($_GET['days'] ?? 7,FILTER_VALIDATE_INT);
         if (!in_array($days,[7,30,90],true)) $days=7;
         $dashboard=(new DashboardService())->overview($user,$days);

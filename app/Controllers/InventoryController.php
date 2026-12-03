@@ -16,7 +16,23 @@ final class InventoryController extends Controller {
   $notice=$_SESSION['inventory_notice']??'';unset($_SESSION['inventory_notice']);$this->page('inventory/index',compact('user','filters','stats','listing','recent','error','notice','bikes'),'Inventory','Inventory');
  }
  public function search():void {
-  header('Content-Type: application/json');$kind=is_string($_GET['kind']??null)?$_GET['kind']:'in';$q=is_string($_GET['q']??null)?mb_substr($_GET['q'],0,150):'';echo json_encode(['products'=>$this->service()->search($q,$kind)]);
+  header('Content-Type: application/json');$kind=is_string($_GET['kind']??null)?$_GET['kind']:'in';$q=is_string($_GET['q']??null)?mb_substr($_GET['q'],0,150):'';if ($kind==='in' && isset($_GET['barcode'])) {
+   try {
+    $barcode=ProductService::barcode($_GET['barcode']);
+    if ($barcode===null) throw new DomainException('Enter a barcode.');
+    $match=(new ProductService((int)current_user()['shop_id']))->findBarcode($barcode);
+    if ($match && ($match['status']!=='active' || $match['archived_at'])) {
+     echo json_encode(['error'=>'This barcode belongs to an inactive or archived product.']);
+     return;
+    }
+    echo json_encode(['product'=>$match?$this->service()->product((int)$match['id']):null]);
+   } catch (DomainException $e) {
+    http_response_code(422);
+    echo json_encode(['error'=>$e->getMessage()]);
+   }
+   return;
+  }
+  echo json_encode(['products'=>$this->service()->search($q,$kind)]);
  }
  public function form():void {
   $kind=is_string($_GET['kind']??null)?$_GET['kind']:'in';$data=['kind'=>$kind,'entry_date'=>(new \DateTimeImmutable('today',new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d')];$product=null;$original=null;$error='';

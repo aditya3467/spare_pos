@@ -29,13 +29,33 @@ final class ProductService {
   $q=db()->prepare('SELECT movement_type,quantity_delta,unit_cost,created_at,reference_type,reference_id FROM stock_movements WHERE shop_id=? AND product_id=? ORDER BY created_at DESC,id DESC LIMIT 50');$q->execute([$this->shop,$id]);$p['movements']=$q->fetchAll();return $p;
  }
  public function duplicate(int $id):array {
-  $p=$this->get($id);foreach(['id','sku','quantity','average_unit_cost','creation_key','lock_version','archived_at','movements'] as $key)unset($p[$key]);
+  $p=$this->get($id);foreach(['id','sku','barcode','quantity','average_unit_cost','creation_key','lock_version','archived_at','movements'] as $key)unset($p[$key]);
   foreach($p['fitments'] as &$f){$f['verified_by']=null;$f['verified_at']=null;unset($f['verified']);}
   return $p+['opening_quantity'=>'0','opening_cost'=>'','opening_date'=>date('Y-m-d'),'status'=>'active'];
+ }
+ public static function barcode(mixed $value): ?string {
+  if ($value === null || $value === '') return null;
+  if (!is_string($value)) throw new DomainException('Enter a valid barcode.');
+  $value = trim($value, ' ');
+  if ($value === '') return null;
+  if (!preg_match('/^[ -~]{1,100}$/D', $value)) throw new DomainException('Use up to 100 printable barcode characters.');
+  return $value;
+ }
+ public function findBarcode(?string $barcode): ?array {
+  if ($barcode === null) return null;
+  $q = db()->prepare('SELECT id,name,status,archived_at FROM products WHERE shop_id=? AND barcode=?');
+  $q->execute([$this->shop,$barcode]);
+  return $q->fetch() ?: null;
+ }
+ private function checkBarcode(?string $barcode, ?int $id): void {
+  $product = $this->findBarcode($barcode);
+  if ($product && (int)$product['id'] !== $id) throw new DuplicateBarcode((int)$product['id'],$product['name']);
  }
  public function validate(array $input,array $actor,?array $existing=null,bool $import=false):array {
   if((int)$actor['shop_id']!==$this->shop || !can($actor,'products.manage'))throw new DomainException('Product permission required.');
   $d=[];foreach(['name'=>190,'description'=>5000,'part_number'=>120,'rack_location'=>80,'hsn_code'=>20] as $k=>$max)$d[$k]=$this->text($input,$k,$max,$k==='name');
+  $d['barcode'] = array_key_exists('barcode',$input) ? self::barcode($input['barcode']) : ($existing['barcode']??null);
+  $this->checkBarcode($d['barcode'],isset($existing['id'])?(int)$existing['id']:null);
   foreach(['category_id'=>'categories','subcategory_id'=>'subcategories','brand_id'=>'brands','tax_rate_id'=>'tax_rates'] as $field=>$table){
    $d[$field]=self::optionalId($input[$field]??'');$row=$this->record($table,$d[$field]);
    if($field==='category_id' && !$row)throw new DomainException('Category is required.');
@@ -84,7 +104,7 @@ final class ProductService {
    $existing=$id?$this->get($id):null;if($existing && $existing['archived_at'])throw new DomainException('Archived products cannot be edited.');
    if($existing && (string)($input['lock_version']??'')!==(string)$existing['lock_version'])throw new DomainException('This product changed since you opened it. Reload before editing.');
    $d=$this->validate($input,$actor,$existing,$import);
-   $fields=array_intersect_key($d,array_flip(['name','description','part_number','rack_location','hsn_code','category_id','subcategory_id','brand_id','tax_rate_id','purchase_price','selling_price','mrp','purchase_discount','selling_discount','reorder_level','status']));
+   $fields=array_intersect_key($d,array_flip(['name','barcode','description','part_number','rack_location','hsn_code','category_id','subcategory_id','brand_id','tax_rate_id','purchase_price','selling_price','mrp','purchase_discount','selling_discount','reorder_level','status']));
    if($id){$q=$pdo->prepare('UPDATE products SET '.implode(',',array_map(fn($k)=>"$k=?",array_keys($fields))).',lock_version=lock_version+1 WHERE shop_id=? AND id=?');$q->execute([...array_values($fields),$this->shop,$id]);}
    else {
     $q=$pdo->prepare("SELECT id FROM units WHERE shop_id=? AND code='ITEM'");$q->execute([$this->shop]);$internal=$q->fetchColumn();if(!$internal){$pdo->prepare("INSERT INTO units (shop_id,name,code) VALUES (?,'Item','ITEM')")->execute([$this->shop]);$internal=$pdo->lastInsertId();}
@@ -105,7 +125,7 @@ final class ProductService {
     $pdo->prepare('INSERT INTO product_fitments (shop_id,product_id,fitment_id,verified_by,verified_at) VALUES (?,?,?,?,?)')->execute([$this->shop,$id,$fit,$by,$at]);
    }
    $pdo->commit();return $id;
-  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();if($e instanceof PDOException && ($e->errorInfo[1]??0)===1062)throw new DomainException('An SKU, alias or specification is already in use. Check for duplicate values.');throw $e;}
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();if($e instanceof PDOException && ($e->errorInfo[1]??0)===1062){$this->checkBarcode($d['barcode']??null,$id);throw new DomainException('An SKU, alias or specification is already in use. Check for duplicate values.');}throw $e;}
  }
  public function archive(int $id,array $actor):void {
   if((int)$actor['shop_id']!==$this->shop || !can($actor,'products.manage'))throw new DomainException('Product access denied.');
@@ -113,7 +133,7 @@ final class ProductService {
  }
  public function listing(array $filters):array {
   $where=['p.shop_id=?'];$args=[$this->shop];$q=is_string($filters['q']??null)?trim($filters['q']):'';
-  if($q!==''){$like='%'.$q.'%';$where[]='(p.name LIKE ? OR p.sku LIKE ? OR p.part_number LIKE ? OR b.name LIKE ? OR EXISTS(SELECT 1 FROM product_aliases a WHERE a.shop_id=p.shop_id AND a.product_id=p.id AND a.alias LIKE ?) OR EXISTS(SELECT 1 FROM product_fitments pf JOIN vehicle_fitments f ON f.shop_id=pf.shop_id AND f.id=pf.fitment_id JOIN vehicle_models vm ON vm.shop_id=f.shop_id AND vm.id=f.model_id WHERE pf.shop_id=p.shop_id AND pf.product_id=p.id AND vm.name LIKE ?))';array_push($args,...array_fill(0,6,$like));}
+  if($q!==''){$like='%'.$q.'%';$where[]='(p.barcode=? OR p.name LIKE ? OR p.sku LIKE ? OR p.part_number LIKE ? OR b.name LIKE ? OR EXISTS(SELECT 1 FROM product_aliases a WHERE a.shop_id=p.shop_id AND a.product_id=p.id AND a.alias LIKE ?) OR EXISTS(SELECT 1 FROM product_fitments pf JOIN vehicle_fitments f ON f.shop_id=pf.shop_id AND f.id=pf.fitment_id JOIN vehicle_models vm ON vm.shop_id=f.shop_id AND vm.id=f.model_id WHERE pf.shop_id=p.shop_id AND pf.product_id=p.id AND vm.name LIKE ?))';array_push($args,$q,...array_fill(0,6,$like));}
   foreach(['category_id','subcategory_id','brand_id'] as $field){if(($filters[$field]??'')!==''){$id=self::optionalId($filters[$field]);$where[]="p.$field=?";$args[]=$id;}}
   if(($filters['model_id']??'')!==''){$where[]='EXISTS(SELECT 1 FROM product_fitments pf JOIN vehicle_fitments f ON f.shop_id=pf.shop_id AND f.id=pf.fitment_id WHERE pf.shop_id=p.shop_id AND pf.product_id=p.id AND f.model_id=?)';$args[]=self::optionalId($filters['model_id']);}
   $status=$filters['status']??'active';if($status==='archived')$where[]='p.archived_at IS NOT NULL';elseif($status!=='all'){$where[]='p.archived_at IS NULL';if(in_array($status,['active','inactive'],true)){$where[]='p.status=?';$args[]=$status;}}
@@ -122,6 +142,7 @@ final class ProductService {
   $stmt=db()->prepare('SELECT COUNT(*)'.$join);$stmt->execute($args);$total=(int)$stmt->fetchColumn();
   $page=max(1,min((int)($filters['page']??1),max(1,(int)ceil($total/25))));$sort=['name'=>'p.name','sku'=>'p.sku','price'=>'p.selling_price','stock'=>'sb.quantity','newest'=>'p.id'][$filters['sort']??'name']??'p.name';$direction=($filters['direction']??'asc')==='desc'?'DESC':'ASC';
   $select="SELECT p.*,c.name AS category_name,s.name AS subcategory_name,b.name AS brand_name,sb.quantity,(SELECT GROUP_CONCAT(DISTINCT CONCAT(mf.name,' ',vm.name) ORDER BY mf.name,vm.name SEPARATOR ', ') FROM product_fitments pf JOIN vehicle_fitments f ON f.shop_id=pf.shop_id AND f.id=pf.fitment_id JOIN vehicle_models vm ON vm.shop_id=f.shop_id AND vm.id=f.model_id JOIN vehicle_manufacturers mf ON mf.shop_id=vm.shop_id AND mf.id=vm.manufacturer_id WHERE pf.shop_id=p.shop_id AND pf.product_id=p.id) AS bikes";
-  $stmt=db()->prepare($select.$join." ORDER BY $sort $direction,p.id ASC LIMIT 25 OFFSET ".(($page-1)*25));$stmt->execute($args);return ['rows'=>$stmt->fetchAll(),'total'=>$total,'page'=>$page,'pages'=>max(1,(int)ceil($total/25))];
+  $rank=$q===''?'':'CASE WHEN p.barcode=? THEN 0 ELSE 1 END,';
+  $stmt=db()->prepare($select.$join." ORDER BY $rank $sort $direction,p.id ASC LIMIT 25 OFFSET ".(($page-1)*25));$stmt->execute($q===''?$args:[...$args,$q]);return ['rows'=>$stmt->fetchAll(),'total'=>$total,'page'=>$page,'pages'=>max(1,(int)ceil($total/25))];
  }
 }

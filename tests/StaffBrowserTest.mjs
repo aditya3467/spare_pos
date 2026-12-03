@@ -32,5 +32,27 @@ try{
  await evaluate(`document.querySelector('[data-staff-card="${staffId}"] [data-staff-open="status"]').click()`);check(await evaluate(`document.querySelector('#staff-status-dialog h2').textContent==='Activate staff' && !document.querySelector('#staff-status-dialog [name=confirmed]').checked`),'Activation uses fresh explicit confirmation');await evaluate(`const f=document.querySelector('#staff-status-dialog form');f.elements.confirmed.checked=true;f.requestSubmit()`);await until(`document.querySelector('[data-staff-card="${staffId}"] header .label-chip')?.textContent==='Active'`);check(true,'Activate saves');
  await shot('staff-management-desktop.png');
  for(const width of [360,390,430]){await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});await new Promise(r=>setTimeout(r,300));check(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),'Staff list fits '+width);await evaluate(`document.querySelector('[data-staff-open="create"]').click()`);check(await evaluate(`document.getElementById('staff-create-dialog').getBoundingClientRect().width<=innerWidth && document.documentElement.scrollWidth<=innerWidth`),'Add popup fits '+width);if(width===390)await shot('staff-create-mobile.png');await evaluate(`document.querySelector('#staff-create-dialog [data-staff-close]').click()`);}
+ await evaluate(`document.querySelector('[data-auth-logout]').requestSubmit()`);
+ await until(`document.getElementById('email')!==null`);
+ await evaluate(`document.getElementById('email').value=${JSON.stringify(login.admin_email)};document.getElementById('password').value=${JSON.stringify(login.password)};document.querySelector('.login-card form').requestSubmit()`);
+ await until(`document.querySelector('.platform-stats')!==null`);
+ for(const width of [1440,360,390,430]){
+  await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<800});
+  check(await evaluate(`document.documentElement.scrollWidth<=innerWidth && document.querySelector('.platform-bar')!==null`),'Platform overview fits '+width);
+ }
+ await evaluate(`document.querySelector('.platform-heading a').click()`);
+ await until(`document.querySelector('#create-shop')!==null && !document.querySelector('[id^="shop-"]')`);
+ check(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),'Platform shop management fits mobile');
+ await evaluate(`const form=document.querySelector('#create-shop form');
+  form.elements.shop_name.value='Browser SaaS shop';
+  form.elements.owner_name.value='Browser SaaS owner';
+  form.elements.email.value='browser-owner@staff.test';
+  form.elements.password.value='Browser-owner-password-123';
+  for(const box of form.querySelectorAll('[type=checkbox]')) box.checked=box.value==='product_import';
+  form.requestSubmit()`);
+ await until(`document.querySelector('.platform-notice')?.textContent.includes('Shop and owner account created.')`);
+ check(await evaluate(`Array.from(document.querySelectorAll('[id^="shop-"]')).some(panel=>
+  panel.querySelector('h2').textContent==='Browser SaaS shop'
+  && Array.from(panel.querySelectorAll('input:checked')).map(box=>box.value).join(',')==='product_import')`),'Create shop form saves the selected features');
  check(errors.length===0,'No browser exceptions');console.log(`PASS: ${checks} staff browser checks.`);
 }finally{if(socket?.readyState===1){try{await Promise.race([send('Browser.close'),new Promise(r=>setTimeout(r,1000))]);}catch{}socket.close();}chrome.kill();}

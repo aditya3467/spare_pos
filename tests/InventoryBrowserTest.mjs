@@ -22,8 +22,83 @@ try{
  await go('/inventory/out',{product_id:login.product_id});await until(`document.getElementById('inventory-operation')!==null`);await evaluate(`const f=document.getElementById('inventory-operation');f.elements.quantity.value='999999';f.elements.reason.value='Damaged goods';f.requestSubmit()`);check(await evaluate(`document.getElementById('inventory-operation-error').textContent.includes('exceeds') && !document.getElementById('inventory-confirm-dialog').open`),'Oversized removal rejected before confirmation');
  await evaluate(`const f=document.getElementById('inventory-operation');f.elements.quantity.value='1';f.requestSubmit();document.querySelector('[data-inventory-confirm]').click()`);await until(`document.querySelector('.product-facts')!==null`);check(await evaluate(`document.body.textContent.includes('Damaged goods')`),'Stock Out posts successfully');
  await go('/inventory/adjust',{product_id:login.product_id});await until(`document.getElementById('inventory-operation')!==null`);await evaluate(`const f=document.getElementById('inventory-operation');f.elements.physical_quantity.value=String(Number(f.elements.expected_quantity.value)-1);f.elements.physical_quantity.dispatchEvent(new Event('input',{bubbles:true}));f.elements.reason.value='Browser count correction'`);check(await evaluate(`document.getElementById('inventory-difference').textContent.includes('Decrease -1')`),'Adjustment difference shown correctly');await evaluate(`document.getElementById('inventory-operation').requestSubmit();document.querySelector('[data-inventory-confirm]').click()`);await until(`document.querySelector('.product-facts')!==null`);check(await evaluate(`document.querySelector('h1').textContent.includes('Adjustment Decrease')`),'Adjustment creates decrease movement');
- await evaluate(`document.querySelector('a[href*="kind=reverse"]').click()`);await until(`document.getElementById('inventory-operation')!==null`);await evaluate(`const f=document.getElementById('inventory-operation');f.elements.reason.value='Browser reversal audit';f.requestSubmit();document.querySelector('[data-inventory-confirm]').click()`);await until(`document.querySelector('.product-facts')!==null`);check(await evaluate(`document.querySelector('h1').textContent.includes('Reversal') && document.body.textContent.includes('Reverses movement')`),'Reversal keeps original audit link');
+ await evaluate(`document.querySelector('a[href*="kind=reverse"]').click()`);await until(`document.readyState==='complete' && document.getElementById('inventory-operation')!==null`);await evaluate(`const f=document.getElementById('inventory-operation');f.elements.reason.value='Browser reversal audit';f.requestSubmit();document.querySelector('[data-inventory-confirm]').click()`);await until(`document.querySelector('.product-facts')!==null || document.querySelector('.alert')!==null`);check(await evaluate(`!document.querySelector('.alert')`),await evaluate(`document.querySelector('.alert')?.textContent || 'Reversal posted'`));check(await evaluate(`document.querySelector('h1').textContent.includes('Reversal') && document.body.textContent.includes('Reverses movement')`),'Reversal keeps original audit link');
  for(const width of [360,390,430]){await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});for(const route of ['/inventory','/inventory/movements','/inventory/in']){await go(route);await new Promise(r=>setTimeout(r,60));check(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),`${route} fits ${width}px`);} }
+ await go('/inventory/in');
+ // Independent barcode module patterns rendered into a real media stream.
+ const fakeCamera = `window.fakeBarcodeCamera = (sample) => async () => {
+  const canvas=document.createElement('canvas');canvas.width=680;canvas.height=220;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,680,220);
+  const left=['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
+  const flip=bits=>bits.replace(/[01]/g,x=>x==='0'?'1':'0');
+  const group=(digits,parity)=>Array.from(digits,(d,i)=>parity[i]==='G'?[...flip(left[d])].reverse().join(''):left[d]).join('');
+  const retail=(first,second,parity)=>'101'+group(first,parity)+'01010'+Array.from(second,d=>flip(left[d])).join('')+'101';
+  const samples={
+   'EAN-8':retail('0123','4565','LLLL'),
+   'EAN-13':retail('006381','333931','LGLLGG'),
+   'UPC-A':retail('036000','291452','LLLLLL'),
+   'UPC-E':'101'+group('425261','GLGGLL')+'010101',
+   'Code 128':['211214','213113','313121','122132','123122','123122','123221','213212','2331112']
+      .map(symbol=>Array.from(symbol,(width,index)=>(index%2?'0':'1').repeat(Number(width))).join('')).join('')
+  };
+  const bits=samples[sample]||'';
+  const leftMargin=Math.floor((canvas.width-bits.length*5)/2);
+  ctx.fillStyle='black';
+  for(let i=0;i<bits.length;i++)if(bits[i]==='1')ctx.fillRect(leftMargin+i*5,20,5,180);
+  const stream=canvas.captureStream(10);window.testCameraTrack=stream.getVideoTracks()[0];
+  return stream;
+ };`;
+ await evaluate(fakeCamera+`navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera('EAN-8');document.querySelector('[data-scan-barcode]').click()`);
+ await until(`document.getElementById('stock-barcode-status').textContent==='Barcode matched.'`);
+ check(await evaluate(`document.getElementById('inventory-operation').elements.product_id.value==='${login.product_id}' && window.testCameraTrack.readyState==='ended'`),'Camera frame selects stock SKU and releases camera');
+ const stockBefore=await evaluate(`document.getElementById('inventory-operation').elements.expected_quantity.value`);
+ await evaluate(`const form=document.getElementById('inventory-operation');form.elements.quantity.value='3';form.elements.unit_cost.value='42.50';form.elements.reason.value='Scanned barcode receipt';form.requestSubmit()`);
+ check(await evaluate(`document.getElementById('inventory-confirm-dialog').open`),'Scanned receipt still requires confirmation');
+ await evaluate(`document.querySelector('[data-inventory-confirm]').click()`);
+ await until(`document.querySelector('.product-facts')!==null`);
+ check(await evaluate(`document.body.textContent.includes('Scanned barcode receipt') && Array.from(document.querySelectorAll('dt')).find(term=>term.textContent==='Resulting stock').nextElementSibling.textContent===String(Number(${JSON.stringify(stockBefore)})+3)`),'Scanned receipt posts the matching SKU and exact balance');
+ await go('/inventory/in');
+ await evaluate(fakeCamera+`window.scanPermissionPending=new Promise(resolve=>{window.finishPermission=resolve});navigator.mediaDevices.getUserMedia=()=>window.scanPermissionPending;document.querySelector('[data-scan-barcode]').click();document.querySelector('[data-barcode-close]').click();window.fakeBarcodeCamera('EAN-8')().then(window.finishPermission)`);
+ await until(`window.testCameraTrack?.readyState==='ended'`);
+ check(await evaluate(`!document.getElementById('barcode-scanner').open && document.getElementById('stock-barcode').value===''`),'Camera granted after cancellation stops without selecting anything');
+ await evaluate(`navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera(false);document.querySelector('[data-scan-barcode]').click()`);
+ await until(`document.querySelector('#barcode-scanner video').hidden===false`);
+ await evaluate(`document.querySelector('[data-barcode-close]').click()`);
+ check(await evaluate(`window.testCameraTrack.readyState==='ended'`),'Closing releases live camera');
+ await evaluate(`navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError')};document.querySelector('[data-scan-barcode]').click()`);
+ await until(`document.querySelector('[data-barcode-message]').textContent.includes('denied')`);
+ await evaluate(`document.querySelector('[data-barcode-close]').click();document.getElementById('stock-barcode').value='00000000';document.getElementById('stock-barcode-find').click()`);
+ await until(`!document.getElementById('stock-barcode-add').hidden`);
+ await evaluate(`document.getElementById('stock-barcode-add').click()`);
+ await until(`document.readyState==='complete' && document.getElementById('product-barcode')?.value==='00000000'`);
+ check(await evaluate(`document.querySelector('input[name="id"]')?.value!=='${login.product_id}'`),'Unknown barcode opens unsaved Add Product form');
+ await evaluate(fakeCamera+`navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera('EAN-8');document.querySelector('[data-scan-barcode]').click()`);
+ await until(`document.getElementById('product-barcode').value==='01234565' && !document.getElementById('barcode-scanner').open`);
+ check(await evaluate(`window.testCameraTrack.readyState==='ended'`),'Add Product camera scan fills barcode and stops');
+ for(const [format,value] of [['EAN-13','4006381333931'],['UPC-A','036000291452'],['UPC-E','04252614'],['Code 128','SP-001']]){
+  await evaluate(`document.getElementById('product-barcode').value='';navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera(${JSON.stringify(format)});document.querySelector('[data-scan-barcode]').click()`);
+  try {
+   await until(`document.getElementById('product-barcode').value===${JSON.stringify(value)} && !document.getElementById('barcode-scanner').open`);
+  } catch (error) {
+   const state=await evaluate(`({value:document.getElementById('product-barcode').value, open:document.getElementById('barcode-scanner').open, message:document.querySelector('[data-barcode-message]').textContent, camera:window.testCameraTrack?.readyState})`);
+   throw new Error(format+' expected '+value+' but got '+JSON.stringify(state),{cause:error});
+  }
+  check(await evaluate(`window.testCameraTrack.readyState==='ended'`),format+' decodes exactly and stops the camera');
+ }
+ await evaluate(`navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Unavailable','NotFoundError')};document.querySelector('[data-scan-barcode]').click()`);
+ await until(`document.querySelector('[data-barcode-message]').textContent.includes('No camera')`);
+ await evaluate(`document.querySelector('[data-barcode-close]').click();document.getElementById('product-barcode').value='Manual 0001'`);
+ check(await evaluate(`document.getElementById('product-barcode').value==='Manual 0001'`),'Manual entry still works after camera failure');
+ await go('/products/form',{id:login.product_id});
+ check(await evaluate(`document.getElementById('product-barcode').value==='01234565'`),'Edit Product shows stored barcode');
+ await evaluate(fakeCamera+`document.getElementById('product-barcode').value='';navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera('EAN-8');document.querySelector('[data-scan-barcode]').click()`);
+ await until(`document.getElementById('product-barcode').value==='01234565' && !document.getElementById('barcode-scanner').open`);
+ check(await evaluate(`window.testCameraTrack.readyState==='ended'`),'Edit Product camera scan fills barcode and stops');
+ await evaluate(fakeCamera+`navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera(false);document.querySelector('[data-scan-barcode]').click()`);
+ await until(`document.querySelector('#barcode-scanner video').hidden===false`);
+ await evaluate(`window.dispatchEvent(new PageTransitionEvent('pagehide'))`);
+ check(await evaluate(`window.testCameraTrack.readyState==='ended' && !document.getElementById('barcode-scanner').open`),'Leaving Edit Product releases the camera');
+ await go('/inventory/in');
  await shot('inventory-form-mobile.png');await go('/inventory/movements');check(await evaluate(`getComputedStyle(document.querySelector('.inventory-table tbody tr')).display==='grid'`),'Mobile history uses cards');await shot('inventory-history-mobile.png');
  check(errors.length===0,'No browser exceptions');console.log(`PASS: ${checks} inventory browser checks.`);
 }finally{if(socket?.readyState===1){try{await send('Browser.close');}catch{}socket.close();}chrome.kill();}

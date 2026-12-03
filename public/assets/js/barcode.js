@@ -1,0 +1,160 @@
+(() => {
+    const dialog = document.getElementById('barcode-scanner');
+    if (!dialog) return;
+    const video = dialog.querySelector('video');
+    const message = dialog.querySelector('[data-barcode-message]');
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', {willReadFrequently: true});
+    let stream, timer, generation = 0;
+
+    function stop() {
+        generation++;
+        clearTimeout(timer);
+        stream?.getTracks().forEach(track => track.stop());
+        stream = null;
+        video.srcObject = null;
+        video.hidden = true;
+    }
+
+    function cameraError(error) {
+        if (error.name === 'NotAllowedError' || error.name === 'SecurityError') return 'Camera access was denied. Allow camera access or enter the barcode manually.';
+        if (error.name === 'NotFoundError' || error.name === 'OverconstrainedError') return 'No camera is available. Enter the barcode manually.';
+        return 'The camera could not be started. Close other apps using it or enter the barcode manually.';
+    }
+
+    // UPC-E adaptation of ZXing's Apache-2.0 UPCEReader. The bundled 0.21.3
+    // reader loses the decoded digits and does not dispatch its end/checksum overrides.
+    function createUpceReader(zxing) {
+        const ean = zxing.EAN13Reader;
+        const odd = [
+            [3, 2, 1, 1], [2, 2, 2, 1], [2, 1, 2, 2], [1, 4, 1, 1], [1, 1, 3, 2],
+            [1, 2, 3, 1], [1, 1, 1, 4], [1, 3, 1, 2], [1, 2, 1, 3], [3, 1, 1, 2],
+        ];
+        const digitPatterns = [...odd, ...odd.map(pattern => [...pattern].reverse())];
+        const parityByCheckDigit = [0x38, 0x34, 0x32, 0x31, 0x2c, 0x26, 0x23, 0x2a, 0x29, 0x25];
+        const endPattern = Int32Array.of(1, 1, 1, 1, 1, 1);
+        return new class extends zxing.OneDReader {
+            decodeRow(rowNumber, row) {
+                const [start, middle] = ean.findStartGuardPattern(row);
+                let offset = middle;
+                let digits = '';
+                let parity = 0;
+                const counters = new Int32Array(4);
+                for (let digit = 0; digit < 6; digit++) {
+                    const match = ean.decodeDigit(row, counters, offset, digitPatterns);
+                    digits += match % 10;
+                    if (match >= 10) parity |= 1 << (5 - digit);
+                    offset += counters.reduce((total, width) => total + width, 0);
+                }
+                const [endStart, end] = ean.findGuardPatternWithoutCounters(row, offset, true, endPattern);
+                const quietEnd = end + (end - endStart);
+                if (endStart !== offset || quietEnd > row.getSize() || !row.isRange(end, quietEnd, false)) {
+                    throw new zxing.NotFoundException();
+                }
+                const system = parityByCheckDigit.includes(parity) ? 0 : 1;
+                const checkDigit = parityByCheckDigit.indexOf(system === 0 ? parity : parity ^ 0x3f);
+                if (checkDigit < 0) throw new zxing.NotFoundException();
+
+                const tail = digits[5];
+                let expanded;
+                switch (tail) {
+                    case '0':
+                    case '1':
+                    case '2': expanded = digits.slice(0, 2) + tail + '0000' + digits.slice(2, 5); break;
+                    case '3': expanded = digits.slice(0, 3) + '00000' + digits.slice(3, 5); break;
+                    case '4': expanded = digits.slice(0, 4) + '00000' + digits[4]; break;
+                    default: expanded = digits.slice(0, 5) + '0000' + tail;
+                }
+                if (!ean.checkStandardUPCEANChecksum(system + expanded + checkDigit)) {
+                    throw new zxing.ChecksumException();
+                }
+                const points = [new zxing.ResultPoint((start + middle) / 2, rowNumber), new zxing.ResultPoint((endStart + end) / 2, rowNumber)];
+                return new zxing.Result(system + digits + checkDigit, null, 0, points, zxing.BarcodeFormat.UPC_E, Date.now());
+            }
+        }();
+    }
+
+    async function start(input) {
+        stop();
+        const scan = generation;
+        dialog.showModal();
+        message.textContent = 'Starting camera…';
+        if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+            message.textContent = 'Camera scanning requires HTTPS and a supported browser. You can enter the barcode manually.';
+            return;
+        }
+        const zxing = window.ZXing;
+        if (!zxing || !context) {
+            message.textContent = 'The barcode reader is unavailable. Enter the barcode manually.';
+            return;
+        }
+        try {
+            const camera = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}}});
+            if (scan !== generation || !dialog.open) {
+                camera.getTracks().forEach(track => track.stop());
+                return;
+            }
+            stream = camera;
+            video.srcObject = camera;
+            await video.play();
+            if (scan !== generation || !dialog.open) return;
+            video.hidden = false;
+            message.textContent = 'Hold the barcode steady in good light.';
+            const reader = new zxing.MultiFormatReader();
+            const upceReader = createUpceReader(zxing);
+            const formats = ['EAN_13', 'EAN_8', 'UPC_A', 'CODE_128'].map(format => zxing.BarcodeFormat[format]);
+            const hints = new Map([[zxing.DecodeHintType.POSSIBLE_FORMATS, formats], [zxing.DecodeHintType.TRY_HARDER, true]]);
+            reader.setHints(hints);
+
+            function decode() {
+                if (scan !== generation || !dialog.open) return;
+                if (video.readyState >= 2 && video.videoWidth > 0) {
+                    canvas.width = Math.min(video.videoWidth, 960);
+                    canvas.height = Math.max(1, Math.round(canvas.width * video.videoHeight / video.videoWidth));
+                    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+                    try {
+                        const bitmap = () => new zxing.BinaryBitmap(
+                            new zxing.HybridBinarizer(new zxing.HTMLCanvasElementLuminanceSource(canvas))
+                        );
+                        let result;
+                        try {
+                            result = reader.decodeWithState(bitmap());
+                        } catch (error) {
+                            if (!(error instanceof zxing.NotFoundException)) throw error;
+                            // The first decode can rotate its luminance source in place.
+                            result = upceReader.decode(bitmap(), hints);
+                        }
+                        const value = result.getText();
+                        if (value) {
+                            stop();
+                            dialog.close();
+                            input.value = value;
+                            input.dispatchEvent(new Event('barcode-scanned', {bubbles: true}));
+                            return;
+                        }
+                    } catch (error) {
+                        if (!(error instanceof zxing.ReaderException) && !(error instanceof zxing.NotFoundException)) {
+                            stop();
+                            message.textContent = 'The barcode could not be read. Enter it manually.';
+                            return;
+                        }
+                    }
+                }
+                timer = setTimeout(decode, 140);
+            }
+            decode();
+        } catch (error) {
+            if (scan !== generation || !dialog.open) return;
+            stop();
+            message.textContent = cameraError(error);
+        }
+    }
+
+    document.querySelectorAll('[data-scan-barcode]').forEach(button => {
+        button.addEventListener('click', () => start(document.getElementById(button.dataset.scanBarcode)));
+    });
+    dialog.querySelector('[data-barcode-close]').addEventListener('click', () => { stop(); dialog.close(); });
+    dialog.addEventListener('cancel', stop);
+    dialog.addEventListener('close', () => { if (!dialog.open) stop(); });
+    window.addEventListener('pagehide', () => { stop(); if (dialog.open) dialog.close(); });
+})();

@@ -1,7 +1,7 @@
 <?php
 namespace App\Controllers;
 use App\Core\Controller;
-use App\Services\{ProductService,ProductMasterService};
+use App\Services\{ProductService,ProductMasterService,DuplicateBarcode};
 use DomainException;
 final class ProductController extends Controller {
  private function service():ProductService{return new ProductService((int)current_user()['shop_id']);}
@@ -17,15 +17,15 @@ final class ProductController extends Controller {
  }
  public function form():void {
   $id=ProductService::optionalId($_GET['id']??'');$duplicate=ProductService::optionalId($_GET['duplicate']??'');$error='';
-  try{$product=$id?$this->service()->get($id):($duplicate?$this->service()->duplicate($duplicate):[]);if($id && $product['archived_at'])throw new DomainException('Archived products cannot be edited.');}catch(DomainException $e){http_response_code(404);echo e($e->getMessage());return;}
+  try{$product=$id?$this->service()->get($id):($duplicate?$this->service()->duplicate($duplicate):[]);if(!$id && !$duplicate && isset($_GET['barcode']))$product['barcode']=ProductService::barcode($_GET['barcode']);if($id && $product['archived_at'])throw new DomainException('Archived products cannot be edited.');}catch(DomainException $e){http_response_code(404);echo e($e->getMessage());return;}
   $key=bin2hex(random_bytes(20));$_SESSION['product_tokens'][$key]=time();$this->renderForm($product,$id,$key,$error,$duplicate!==null);
  }
- private function renderForm(array $product,?int $id,string $key,string $error,bool $duplicated=false):void {
-  $masters=$this->masters();$this->page('products/form',compact('product','id','key','error','masters','duplicated'),$id?'Edit Product':'Add Product','Catalogue');
+ private function renderForm(array $product,?int $id,string $key,string $error,bool $duplicated=false,?int $barcodeConflict=null):void {
+  $masters=$this->masters();$this->page('products/form',compact('product','id','key','error','masters','duplicated','barcodeConflict'),$id?'Edit Product':'Add Product','Catalogue');
  }
  public function save():void {
   $id=null;$key=is_string($_POST['creation_key']??null)?$_POST['creation_key']:'';
-  try{$id=ProductService::optionalId($_POST['id']??'');if(!$id && (!isset($_SESSION['product_tokens'][$key]) || time()-$_SESSION['product_tokens'][$key]>7200))throw new DomainException('Creation form expired. Open a new form.');$saved=$this->service()->save($_POST,current_user(),$id,$key);$_SESSION['product_notice']=$id?'Product updated. Stock was not changed.':'Product created with its own stock record.';header('Location: '.url('/products/view').'&id='.$saved);exit;}catch(DomainException $e){http_response_code(422);$this->renderForm($_POST,$id,$key,$e->getMessage());}
+  try{$id=ProductService::optionalId($_POST['id']??'');if(!$id && (!isset($_SESSION['product_tokens'][$key]) || time()-$_SESSION['product_tokens'][$key]>7200))throw new DomainException('Creation form expired. Open a new form.');$saved=$this->service()->save($_POST,current_user(),$id,$key);$_SESSION['product_notice']=$id?'Product updated. Stock was not changed.':'Product created with its own stock record.';header('Location: '.url('/products/view').'&id='.$saved);exit;}catch(DomainException $e){http_response_code(422);$this->renderForm($_POST,$id,$key,$e->getMessage(),false,$e instanceof DuplicateBarcode?$e->productId:null);}
  }
  public function details():void {
   try{$id=ProductService::optionalId($_GET['id']??'');if(!$id)throw new DomainException('Choose a product.');$product=$this->service()->get($id);}catch(DomainException $e){http_response_code(404);echo e($e->getMessage());return;}

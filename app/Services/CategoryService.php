@@ -10,14 +10,17 @@ final class CategoryService {
     private function db(): PDO { return Database::connection(); }
     private function transaction(callable $action): mixed {
         $pdo = $this->db();
+        $ownsTransaction = !$pdo->inTransaction();
         try {
-            $pdo->beginTransaction();
+            if ($ownsTransaction) $pdo->beginTransaction();
             $lock = $pdo->prepare('SELECT id FROM shops WHERE id = ? FOR UPDATE');
             $lock->execute([$this->shopId]);
             if (!$lock->fetchColumn()) throw new DomainException('Shop not found.');
-            $result = $action(); $pdo->commit(); return $result;
+            $result = $action();
+            if ($ownsTransaction) $pdo->commit();
+            return $result;
         } catch (Throwable $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
             if ($e instanceof PDOException && ($e->errorInfo[1] ?? null) === 1062) throw new DomainException('That name or slug is already in use, including archived entries.');
             if ($e instanceof PDOException && in_array($e->errorInfo[1] ?? null, [1451,1452], true)) throw new DomainException('This change would break an existing product or category reference.');
             throw $e;

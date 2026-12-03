@@ -35,6 +35,53 @@ status,s,_=call(owner,'/staff/save',dict(d,email='bad-confirm@staff.test',passwo
 status,s,_=call(owner,'/staff/save',dict(d,email='bad-password@staff.test',password='short',password_confirmation='short'));check(status==422 and 'Use a password' in s and 'value="short"' not in s,'Fallback form does not echo rejected passwords')
 for target in ['1','3','4']:
  status,s,_=call(owner,'/staff/save',{'csrf':csrf,'action':'edit','staff_id':target,'name':'Changed','email':'changed@staff.test'},as_json=True);check(status==422,'Only own staff can be changed')
+
+status, overview, _ = call(admin, '/dashboard')
+check(status == 200 and 'Platform overview' in overview and 'Feature availability' in overview
+      and 'platform.css' in overview and 'app-sidebar' not in overview, 'Superadmin lands on dedicated dashboard')
+check(call(owner, '/platform')[0] == 403, 'Shop owner cannot access platform dashboard')
+check('platform.css' not in call(owner, '/dashboard')[1], 'Owner uses shop layout')
+status, platform, _ = call(admin, '/platform/shops')
+check(status == 200 and 'Create shop' in platform, 'Superadmin can manage shops')
+status, creation, _ = call(admin, '/platform/shops/create')
+check(status == 200 and 'Create a shop' in creation and 'Save features' not in creation and 'id="shop-1"' not in creation,
+      'Shop creation page shows only the new-shop form')
+check(call(owner, '/platform/shops/create')[0] == 403, 'Onboarding page requires superadmin')
+admin_csrf = token(platform)
+for tenant in [owner, staff]:
+    check(call(tenant, '/platform/shops')[0] == 403, 'Tenant cannot read platform workspace')
+    check(call(tenant, '/platform/shops/features', {'shop_id': '1'})[0] == 403, 'Tenant cannot change features')
+check(call(admin, '/platform/shops/features', {'shop_id': '1'})[0] == 403, 'Feature updates require CSRF')
+shop_data = {'csrf': admin_csrf, 'shop_name': 'SaaS fixture', 'owner_name': 'SaaS Owner',
+             'email': 'saas-owner@staff.test', 'password': login['password'],
+             'features[]': ['product_import', 'custom_items']}
+status, page, _ = call(admin, '/platform/shops/create', shop_data)
+check(status == 200 and 'Shop and owner account created.' in page, 'Platform provisions shop and owner')
+check('already registered' in call(admin, '/platform/shops/create', shop_data)[1], 'Duplicate owner email rejected')
+status, conflict, _ = call(admin, '/platform/shops/create',
+                           dict(shop_data, shop_name='Duplicate staff email shop', email=login['staff_email']))
+check(status == 200 and 'already registered' in conflict and 'value="Duplicate staff email shop"' in conflict
+      and 'value="' + login['password'] + '"' not in conflict, 'Staff email collision explains failure and preserves safe inputs')
+_, overview, _ = call(admin, '/platform')
+check('SaaS fixture' in overview and 'Duplicate staff email shop' not in overview, 'Overview lists the new shop only')
+tenant, status, page = signin(shop_data['email'])
+check(status == 200 and 'Hello, SaaS Owner' in page and 'SaaS fixture' in page, 'New owner signs in to their own shop')
+check(call(tenant, '/products/import')[0] == 200, 'Feature selected at onboarding is immediately available')
+for route in ['/pos', '/inventory', '/reports']:
+    check(call(tenant, route)[0] == 403, 'Feature omitted at onboarding is blocked ' + route)
+check(call(admin, '/platform/shops/features', {'csrf': admin_csrf, 'shop_id': '1'})[0] == 200, 'Disable shop features')
+for route in ['/pos', '/pos/search', '/inventory', '/products/import', '/reports', '/reports/export']:
+    check(call(owner, route)[0] == 403, 'Feature gate blocks ' + route)
+check(call(owner, '/dashboard')[0] == 200, 'Dashboard remains available')
+check(call(tenant, '/products/import')[0] == 200, 'Other shop retains import access')
+check(call(admin, '/platform/shops/features', {'csrf': admin_csrf, 'shop_id': '1', 'features[]': 'unknown'})[1].find('Choose valid shop features.') >= 0, 'Unknown features rejected')
+check(call(owner, '/products/import')[0] == 403, 'Invalid save preserves feature state')
+call(admin, '/platform/shops/features', {'csrf': admin_csrf, 'shop_id': '1', 'features[]': 'product_import'})
+check(call(owner, '/products/import')[0] == 200, 'Re-enable takes effect within existing owner session')
+call(admin, '/platform/shops/features', {'csrf': admin_csrf, 'shop_id': '1',
+     'features[]': ['pos', 'custom_items', 'product_import', 'inventory', 'reports']})
+
+
 old_staff,_,_=signin(login['staff_email']);old_staff2,_,_=signin(login['staff_email']);reset={'csrf':csrf,'action':'reset','staff_id':'2','password':'HTTP-reset-password-123','password_confirmation':'HTTP-reset-password-123','confirmed':'1'}
 status,s,_=call(owner,'/staff/save',reset,as_json=True);check(status==200,'Owner password reset')
 for old in [old_staff,old_staff2]:

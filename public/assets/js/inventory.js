@@ -46,12 +46,66 @@
  let timer=null,request=null,version=0,posting=false;
  const difference=()=>{if(form.elements.kind.value!=='adjust')return;const count=form.elements.physical_quantity.value,current=form.elements.expected_quantity.value;document.getElementById('inventory-difference').textContent=count===''?'Enter physical stock to calculate the adjustment.':`Current stock: ${Number(current)} · Physical count: ${Number(count)} · Adjustment: ${Number(count)>Number(current)?'Increase +':Number(count)<Number(current)?'Decrease ':''}${Number((Number(count)-Number(current)).toFixed(6))} · Resulting stock: ${Number(count)}`;};
  form.elements.physical_quantity?.addEventListener('input',difference);difference();
+ function selectProduct(product) {form.elements.product_id.value=product.id;form.elements.expected_quantity.value=product.quantity??'0.000000';document.getElementById('inventory-current').value=product.quantity===null?'Not tracked':Number(product.quantity);document.getElementById('inventory-selected').textContent=`${product.name} · ${product.sku} · ${product.category_name}${product.subcategory_name?' / '+product.subcategory_name:''}`;results.replaceChildren();search.value='';status.textContent='Product selected.';difference();}
+ const barcode=document.getElementById('stock-barcode');
+ const barcodeStatus=document.getElementById('stock-barcode-status');
+ const addBarcode=document.getElementById('stock-barcode-add');
+ const initialAddUrl=addBarcode?.href;
+ function cancelLookup() {
+  clearTimeout(timer);request?.abort();++version;
+  results.replaceChildren();
+  if(addBarcode)addBarcode.hidden=true;
+  if(barcodeStatus)barcodeStatus.textContent='';
+ }
+ async function findBarcode() {
+  cancelLookup();
+  const value=barcode.value.trim();
+  if(!value){barcodeStatus.textContent='Enter a barcode.';return;}
+  const current=version;
+  request=new AbortController();
+  form.elements.product_id.value='0';
+  form.elements.expected_quantity.value='0.000000';
+  document.getElementById('inventory-current').value='—';
+  document.getElementById('inventory-selected').textContent='Choose a product.';
+  search.value='';status.textContent='';
+  barcodeStatus.textContent='Looking up barcode…';
+  const url=new URL('index.php',location.href);
+  url.searchParams.set('route','/inventory/search');
+  url.searchParams.set('kind','in');
+  url.searchParams.set('barcode',value);
+  try {
+   const response=await fetch(url,{signal:request.signal,headers:{Accept:'application/json'}});
+   if(!response.headers.get('content-type')?.includes('application/json'))throw new Error('Barcode lookup unavailable.');
+   const data=await response.json();
+   if(current!==version)return;
+   if(!response.ok||data.error)throw new Error(data.error||'Barcode lookup unavailable.');
+   if(data.product){
+    selectProduct(data.product);
+    barcodeStatus.textContent='Barcode matched.';
+    form.elements.quantity.focus();
+   }else{
+    barcodeStatus.textContent='Product not found for this barcode.';
+    if(addBarcode){
+     const target=new URL(initialAddUrl);
+     target.searchParams.set('barcode',value);
+     addBarcode.href=target.href;
+     addBarcode.hidden=false;
+    }
+   }
+  }catch(error){if(current===version&&error.name!=='AbortError')barcodeStatus.textContent=error.message;}
+ }
+ barcode?.addEventListener('input',cancelLookup);
+ barcode?.addEventListener('barcode-scanned',findBarcode);
+ barcode?.addEventListener('keydown',event=>{
+  if(event.key==='Enter'){event.preventDefault();findBarcode();}
+ });
+ document.getElementById('stock-barcode-find')?.addEventListener('click',findBarcode);
  search.addEventListener('input',()=>{
-  clearTimeout(timer);request?.abort();const current=++version;results.replaceChildren();
+  cancelLookup();const current=version;
   if(search.value.trim().length<2){status.textContent='Type at least 2 characters.';return;}
   timer=setTimeout(async()=>{request=new AbortController();status.textContent='Searching products…';const url=new URL('index.php',location.href);url.searchParams.set('route','/inventory/search');url.searchParams.set('kind',form.elements.kind.value);url.searchParams.set('q',search.value.trim());
    try{const response=await fetch(url,{signal:request.signal,headers:{Accept:'application/json'}});if(!response.ok)throw new Error('Product search unavailable.');if(!response.headers.get('content-type')?.includes('application/json'))throw new Error('Your session may have expired. Reload to sign in.');const data=await response.json();if(current!==version)return;results.replaceChildren();status.textContent=data.products.length?'Select an exact SKU.':'No matching products.';
-    data.products.forEach(product=>{const button=document.createElement('button');button.type='button';button.dataset.productId=product.id;button.className='inventory-product-option';button.textContent=`${product.name} · ${product.sku} · ${product.part_number || 'No OEM code'} · Stock: ${product.quantity===null?'Not tracked':Number(product.quantity)} · ${product.brand_name || 'No brand'} · ${product.bikes || 'No recorded bikes'} · ${product.match_info || ''}`;button.addEventListener('click',()=>{form.elements.product_id.value=product.id;form.elements.expected_quantity.value=product.quantity??'0.000000';document.getElementById('inventory-current').value=product.quantity===null?'Not tracked':Number(product.quantity);document.getElementById('inventory-selected').textContent=`${product.name} · ${product.sku} · ${product.category_name}${product.subcategory_name?' / '+product.subcategory_name:''}`;results.replaceChildren();search.value='';status.textContent='Product selected.';difference();});results.append(button);});
+    data.products.forEach(product=>{const button=document.createElement('button');button.type='button';button.dataset.productId=product.id;button.className='inventory-product-option';button.textContent=`${product.name} · ${product.sku} · ${product.part_number || 'No OEM code'} · Stock: ${product.quantity===null?'Not tracked':Number(product.quantity)} · ${product.brand_name || 'No brand'} · ${product.bikes || 'No recorded bikes'} · ${product.match_info || ''}`;button.addEventListener('click',()=>selectProduct(product));results.append(button);});
    }catch(e){if(current===version && e.name!=='AbortError')status.textContent=e.message || 'Connection interrupted. Retry search.';}
   },300);
  });

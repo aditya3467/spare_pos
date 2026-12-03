@@ -22,8 +22,8 @@ final class DashboardService {
         $owner=$user['role']==='shop_owner';$shop=$user['shop_id'];
         $access=[
             'catalogue'=>$shop && ($owner || can($user,'products.manage') || can($user,'reports.view')),
-            'stock'=>$shop && ($owner || can($user,'inventory.view') || can($user,'inventory.adjust') || can($user,'products.manage') || can($user,'reports.view')),
-            'finance'=>$shop && ($owner || can($user,'reports.view')),
+            'stock'=>$shop && ShopFeatures::enabled((int)$shop, 'inventory') && ($owner || can($user,'inventory.view') || can($user,'inventory.adjust') || can($user,'products.manage') || can($user,'reports.view')),
+            'finance'=>$shop && ShopFeatures::enabled((int)$shop, 'reports') && ($owner || can($user,'reports.view')),
         ];
         $data=['access'=>$access,'products'=>null,'low_stock_count'=>null,'valuation'=>null,'balance_count'=>0,'untracked_count'=>0,'category_count'=>null,'subcategory_count'=>null,'low_stock'=>[],'movements'=>[],'activity'=>[],'sales_today'=>null,'revenue'=>null,'recent_sales'=>[],'available'=>[],'errors'=>[]];
         if (!$shop) return $data;
@@ -39,7 +39,7 @@ final class DashboardService {
             }
         } catch (Throwable $e) { error_log($e->getMessage());$data['products']=null;$data['category_count']=null;$data['subcategory_count']=null;$data['errors']['catalogue']='Catalogue totals are temporarily unavailable.'; }
         try {
-            if (($access['stock'] || $access['finance']) && ($data['available']['stock']=$this->hasTable('products') && $this->hasTable('stock_balances'))) {
+            if (ShopFeatures::enabled((int)$shop, 'inventory') && ($access['stock'] || $access['finance']) && ($data['available']['stock']=$this->hasTable('products') && $this->hasTable('stock_balances'))) {
                 if ($access['stock']) {
                     $where="FROM products p JOIN stock_balances b ON b.shop_id=p.shop_id AND b.product_id=p.id WHERE p.shop_id=? AND p.status='active' AND p.archived_at IS NULL AND b.quantity>0 AND p.reorder_level>0 AND b.quantity<=p.reorder_level";
                     $data['low_stock_count']=(int)$this->query('SELECT COUNT(*) '.$where,[$shop])->fetchColumn();

@@ -9,7 +9,7 @@ function rejected(callable $f,string $message):void{try{$f();}catch(DomainExcept
 try{
  putenv('DB_DSN=mysql:host=127.0.0.1;dbname='.$database.';charset=utf8mb4');putenv('DB_USERNAME='.(getenv('TEST_DB_ADMIN')?:'root'));putenv('DB_PASSWORD='.(getenv('TEST_DB_PASSWORD')?:''));require $root.'/app/bootstrap.php';
  db()->exec(file_get_contents($root.'/database/schema.sql'));
- foreach(['inventory.php','products.php','inventory-management.php','products.php','product-pricing-modes.php'] as $script){$proc=proc_open([PHP_BINARY,$root.'/database/migrations/'.$script],[1=>['pipe','w'],2=>['pipe','w']],$pipes,$root);$output=stream_get_contents($pipes[1]);$error=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);if(proc_close($proc)!==0)throw new RuntimeException($error.$output);}
+ foreach(['inventory.php','products.php','inventory-management.php','products.php','product-pricing-modes.php','product-barcodes.php','product-barcodes.php'] as $script){$proc=proc_open([PHP_BINARY,$root.'/database/migrations/'.$script],[1=>['pipe','w'],2=>['pipe','w']],$pipes,$root);$output=stream_get_contents($pipes[1]);$error=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);if(proc_close($proc)!==0)throw new RuntimeException($error.$output);}
  db()->exec("INSERT INTO shops(name) VALUES ('Test shop'),('Other shop')");$shop=1;
  foreach(['shop_owner','staff'] as $role)db()->prepare('INSERT INTO users(shop_id,name,email,password_hash,role) VALUES(1,?,?,?,?)')->execute([$role,$role.'@test.invalid',password_hash('Test-password-123',PASSWORD_DEFAULT),$role]);
  $owner=['id'=>1,'shop_id'=>1,'role'=>'shop_owner'];$staff=['id'=>2,'shop_id'=>1,'role'=>'staff'];
@@ -18,6 +18,30 @@ try{
  $input=['name'=>'Disc Pad A','category_id'=>$all['categories'][0]['id'],'subcategory_id'=>'','brand_id'=>$brand,'purchase_price'=>'100.50','selling_price'=>'150','mrp'=>'','opening_quantity'=>'4','opening_cost'=>'99.25','opening_date'=>'2026-01-01','reorder_level'=>'5','part_number'=>'OEM-A','aliases'=>'pad, local pad','specifications'=>[['label'=>'Material','value'=>'Ceramic']],'fitments'=>[['manufacturer_id'=>$model['manufacturer_id'],'model_id'=>$model['id'],'variant_id'=>$variant,'year_from'=>'2020','year_to'=>'2026','notes'=>'Front']]];
  $secondModel=$all['vehicle_models'][1];$input['fitments'][]=['manufacturer_id'=>$secondModel['manufacturer_id'],'model_id'=>$secondModel['id']];
  $service=new App\Services\ProductService(1);$id=$service->save($input,$owner,null,'manual-test');$p=$service->get($id);
+ $barcode='01234565';
+ ok($p['barcode']===null,'Barcode is optional');
+ $barcodeInput=array_replace($input,['name'=>'Barcoded part','barcode'=>$barcode,'opening_quantity'=>'0','opening_cost'=>'','fitments'=>[]]);
+ $barcodeId=$service->save($barcodeInput,$owner,null,'barcode-product');
+ $barcoded=$service->get($barcodeId);
+ ok($barcoded['barcode']===$barcode,'Barcode preserves leading zero');
+ rejected(fn()=>$service->save($barcodeInput,$owner,null,'duplicate-barcode'),'Duplicate barcode in same shop rejected');
+ rejected(fn()=>$service->save(array_replace($barcodeInput,['barcode'=>"bad\ncode"]),$owner,null,'invalid-barcode'),'Barcode rejects control characters');
+ ok($service->listing(['q'=>$barcode])['rows'][0]['id']===$barcodeId,'Product search ranks exact barcode');
+ ok((new App\Services\InventorySearchService(1))->listing(['q'=>$barcode])['rows'][0]['match_info']==='Exact barcode','Ranked inventory search matches barcode');
+ $otherService=new App\Services\ProductService(2);
+ ok($otherService->findBarcode($barcode)===null,'Barcode lookup cannot cross shops');
+ (new App\Services\CategoryService(2))->seed();
+ $otherCategory=db()->query('SELECT id FROM categories WHERE shop_id=2 LIMIT 1')->fetchColumn();
+ $otherService->save(array_replace($barcodeInput,['category_id'=>$otherCategory,'brand_id'=>'']),['id'=>1,'shop_id'=>2,'role'=>'shop_owner'],null,'other-barcode');
+ ok($otherService->findBarcode($barcode)['name']==='Barcoded part','Another shop can use the barcode');
+ ok(!isset($service->duplicate($barcodeId)['barcode']),'Duplication omits barcode');
+ $barcoded['barcode']='ABC 001';
+ $service->save($barcoded,$owner,$barcodeId);
+ $barcoded=$service->get($barcodeId);
+ ok($barcoded['barcode']==='ABC 001' && $barcoded['quantity']==='0.000000' && !$barcoded['movements'],'Editing barcode preserves stock');
+ $barcoded['barcode']='';
+ $service->save($barcoded,$owner,$barcodeId);
+ ok($service->get($barcodeId)['barcode']===null,'Barcode can be cleared');
  $automatic=array_replace($input,['name'=>'Purchase discount pricing','mrp'=>'500','purchase_discount'=>'40','purchase_price'=>'0','selling_discount'=>'','selling_price'=>'460','opening_quantity'=>'0','opening_cost'=>'','fitments'=>[]]);$autoId=$service->save($automatic,$owner,null,'automatic-pricing');$auto=$service->get($autoId);ok($auto['purchase_price']==='300.00'&&$auto['selling_price']==='460.00','Purchase discount calculates CP while SP remains manually entered');
  $autoEdit=$auto;$autoEdit['purchase_discount']='';$service->save($autoEdit,$owner,$autoId);$cleared=$service->get($autoId);ok($cleared['purchase_price']==='300.00'&&$cleared['purchase_discount']===null,'Clearing purchase discount preserves the last CP and makes it manual');$autoEdit=$cleared;$autoEdit['purchase_price']='320';$service->save($autoEdit,$owner,$autoId);ok($service->get($autoId)['purchase_price']==='320.00','Manual CP remains as entered after clearing its discount');
  $sellingOnly=array_replace($input,['name'=>'Selling discount pricing','mrp'=>'500','purchase_discount'=>'','purchase_price'=>'320','selling_discount'=>'10','selling_price'=>'0','opening_quantity'=>'0','opening_cost'=>'','fitments'=>[]]);$sellId=$service->save($sellingOnly,$owner,null,'selling-discount-pricing');$sell=$service->get($sellId);ok($sell['purchase_price']==='320.00'&&$sell['selling_price']==='450.00','Selling discount calculates SP while CP remains manually entered');$sell['selling_discount']='';$service->save($sell,$owner,$sellId);$sell=$service->get($sellId);ok($sell['selling_price']==='450.00'&&$sell['selling_discount']===null,'Clearing selling discount preserves the last SP');$sell['selling_price']='460';$service->save($sell,$owner,$sellId);ok($service->get($sellId)['selling_price']==='460.00','Manual SP remains as entered after clearing its discount');

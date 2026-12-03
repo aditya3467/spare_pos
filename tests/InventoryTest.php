@@ -13,7 +13,7 @@ try{
  foreach(['shop_owner','staff'] as $role)db()->prepare('INSERT INTO users(shop_id,name,email,password_hash,role) VALUES(1,?,?,?,?)')->execute([$role,$role.'@inventory.test',password_hash($password,PASSWORD_DEFAULT),$role]);
  $owner=['id'=>1,'shop_id'=>1,'role'=>'shop_owner'];$staff=['id'=>2,'shop_id'=>1,'role'=>'staff'];(new App\Services\CategoryService(1))->seed();
  $category=(int)db()->query('SELECT id FROM categories WHERE shop_id=1 LIMIT 1')->fetchColumn();$productService=new App\Services\ProductService(1);
- $base=['name'=>'Inventory pad','category_id'=>$category,'purchase_price'=>'100','selling_price'=>'150','opening_quantity'=>'20','opening_cost'=>'100','opening_date'=>'2026-01-01','reorder_level'=>'5','part_number'=>'INV-OEM-1'];$id=$productService->save($base,$owner,null,'inventory-opening');
+ $base=['name'=>'Inventory pad','category_id'=>$category,'purchase_price'=>'100','selling_price'=>'150','opening_quantity'=>'20','opening_cost'=>'100','opening_date'=>'2026-01-01','reorder_level'=>'5','part_number'=>'INV-OEM-1'];$id=$productService->save($base+['barcode'=>'01234565'],$owner,null,'inventory-opening');
  $service=new App\Services\StockService(1);$read=new App\Services\InventoryService(1);$initial=$read->history([])['rows'][0];invcheck($initial['movement_type']==='opening' && $initial['previous_stock']==='0.000000' && $initial['resulting_stock']==='20.000000','Opening movement records original quantities');
  $input=['kind'=>'in','product_id'=>$id,'quantity'=>'10','unit_cost'=>'160','reason'=>'Stock receipt','reference'=>'REF-IN-1','notes'=>'Test entry','entry_date'=>'2026-01-02','confirmed'=>'1'];$key=bin2hex(random_bytes(20));$r=$service->post($input,$owner,$key);invcheck($r['resulting']==='30.000000' && $read->product($id)['average_unit_cost']==='120.000000','Stock In and weighted average cost correct');
  invcheck($service->post($input,$owner,$key)===$r,'Retry does not post twice');$changed=$input;$changed['quantity']='11';invreject(fn()=>$service->post($changed,$owner,$key),'Same key cannot change payload');
@@ -43,6 +43,11 @@ try{
  invreject(fn()=>$service->post(array_replace($input,['entry_date'=>'2999-01-01']),$owner,bin2hex(random_bytes(20))),'Future dates rejected');invreject(fn()=>$service->post(array_replace($input,['reason'=>'']),$owner,bin2hex(random_bytes(20))),'Reason required');
  $chain='0.000000';$q=db()->prepare('SELECT * FROM stock_movements WHERE shop_id=1 AND product_id=? ORDER BY id');$q->execute([$id]);$valid=true;foreach($q->fetchAll() as $m){if(bccomp($m['previous_quantity'],$chain,6)!==0)$valid=false;$chain=bcadd($chain,$m['quantity_delta'],6);if(bccomp($m['resulting_quantity'],$chain,6)!==0)$valid=false;}invcheck($valid && $chain===$read->product($id)['quantity'],'Every movement snapshot chains exactly to the current balance');
  require __DIR__.'/InventoryRefinementAssertions.php';
+ db()->prepare("INSERT INTO users(shop_id,name,email,password_hash,role) VALUES(2,'Other Owner','other@inventory.test',?,'shop_owner')")->execute([password_hash($password,PASSWORD_DEFAULT)]);
+ $otherOwner=(int)db()->lastInsertId();
+ (new App\Services\CategoryService(2))->seed();
+ $otherCategory=db()->query('SELECT id FROM categories WHERE shop_id=2 LIMIT 1')->fetchColumn();
+ (new App\Services\ProductService(2))->save(array_replace($base,['name'=>'Foreign Barcode Part','category_id'=>$otherCategory,'barcode'=>'FOREIGN-ONLY','opening_quantity'=>'0']),['shop_id'=>2,'id'=>$otherOwner,'role'=>'shop_owner'],null,'other-only-barcode');
  putenv('INVENTORY_HTTP_LOGIN='.json_encode(['email'=>'shop_owner@inventory.test','password'=>$password,'staff_email'=>'staff@inventory.test','staff_password'=>$password,'product_id'=>$id,'concurrent_id'=>$concurrent]));
  $server=proc_open([PHP_BINARY,'-S','127.0.0.1:8099','-t',$root.'/public'],[1=>['file',sys_get_temp_dir().'/spare-inventory-http.log','a'],2=>['file',sys_get_temp_dir().'/spare-inventory-http.log','a']],$pipes,$root);usleep(400000);
  child(['python3',$root.'/tests/InventoryHttpTest.py']);

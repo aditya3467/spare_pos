@@ -21,9 +21,34 @@ check(call(staff,'/inventory/in')[0]==200,'Stock-in-only staff can open authoris
 for route in ['/inventory','/inventory/in','/inventory/out','/inventory/adjust','/inventory/movements']:
  status,page,_=call(owner,route);check(status==200 and 'app-sidebar' in page,'Owner page renders: '+route)
 status,payload,_=call(owner,'/inventory/search',params={'q':'INV-OEM','kind':'in'});check(status==200 and json.loads(payload)['products'],'OEM search finds product')
+status, payload, _ = call(owner, '/inventory/search', params={'barcode':'01234565','kind':'in'})
+match = json.loads(payload)['product']
+check(status == 200 and int(match['id']) == int(login['product_id']), 'Exact barcode selects product in Stock In')
+status, payload, _ = call(owner, '/inventory/search', params={'barcode':'00000000','kind':'in'})
+check(status == 200 and json.loads(payload)['product'] is None, 'Unknown barcode returns no product')
+status, form, _ = call(owner, '/products/form', params={'barcode':'00000000'})
+check(status == 200 and re.search(r'name="barcode"[^>]+value="00000000"', form), 'New product form prefills barcode')
+# Each request uses the actual session shop, never the supplied shop_id parameter.
+other = client('other@inventory.test', login['password'])
+for barcode, current_client in [('FOREIGN-ONLY', owner), ('01234565', other)]:
+ status, payload, _ = call(current_client, '/inventory/search', params={'barcode':barcode,'kind':'in','shop_id':'2'})
+ check(status == 200 and json.loads(payload)['product'] is None, 'Barcode lookup hides other shop products')
+status, payload, _ = call(owner, '/inventory/search', params={'barcode':'abc\n123','kind':'in'})
+check(status == 422 and 'printable' in json.loads(payload)['error'], 'Barcode endpoint rejects control characters')
+status, payload, _ = call(staff, '/inventory/search', params={'barcode':'01234565','kind':'out'})
+check(status == 403, 'Barcode endpoint uses existing stock operation permissions')
+category_match = re.search(r'name="category_id"[^>]+>.*?<option value="(\d+)"', form, re.S)
+creation_key = re.search(r'name="creation_key" value="([a-f0-9]+)"', form).group(1)
+duplicate_fields = {'csrf':token(form), 'creation_key':creation_key,'name':'Duplicate barcode attempt',
+                    'category_id':category_match.group(1),'purchase_price':'10','selling_price':'15','barcode':'01234565'}
+status, conflict, _ = call(owner, '/products/save', duplicate_fields)
+check(status == 422 and 'Open existing product' in conflict and match['name'] in conflict
+      and '%2Fproducts%2Fview&amp;id='+str(login['product_id']) in conflict, 'Duplicate save links to the stored product')
+_, listing, _ = call(owner, '/products', params={'q':'Duplicate barcode attempt'})
+check('Duplicate barcode attempt</' not in listing, 'Duplicate save creates no product')
 _,form,_=call(owner,'/inventory/in',params={'product_id':login['product_id']})
 key=re.search(r'name="request_key" value="([a-f0-9]+)"',form).group(1)
-data={'csrf':token(form),'kind':'in','request_key':key,'product_id':login['product_id'],'quantity':'2','unit_cost':'50','reason':'HTTP receipt','reference':'HTTP-REF','entry_date':'2026-01-03','confirmed':'1'}
+data={'csrf':token(form),'kind':'in','request_key':key,'product_id':match['id'],'quantity':'2','unit_cost':'50','reason':'HTTP receipt','reference':'HTTP-REF','entry_date':'2026-01-03','confirmed':'1'}
 status,page,url=call(owner,'/inventory/post',data);expected_stock=re.search(r'<dt>Resulting stock</dt><dd>([^<]+)',page).group(1);check(status==200 and 'HTTP receipt' in page and 'Previous stock' in page,'HTTP stock-in posts and shows movement details')
 status,again,url2=call(owner,'/inventory/post',data);check(status==200 and url==url2,'HTTP retry returns same movement')
 _,form,_=call(owner,'/inventory/out',params={'product_id':login['product_id']});out=dict(data,kind='out',csrf=token(form),request_key=re.search(r'name="request_key" value="([a-f0-9]+)"',form).group(1),quantity='999999');status,page,_=call(owner,'/inventory/post',out);check(status==422 and 'Insufficient stock' in page,'HTTP excessive removal rejected with clear error')

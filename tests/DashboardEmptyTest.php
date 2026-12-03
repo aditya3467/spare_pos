@@ -5,6 +5,7 @@ putenv('DB_DSN=sqlite::memory:');
 require dirname(__DIR__).'/app/bootstrap.php';
 $pdo=db();
 $pdo->exec('CREATE TABLE users (id INTEGER, shop_id INTEGER, name TEXT, role TEXT, last_login_at TEXT)');
+$pdo->exec('CREATE TABLE shop_disabled_features (shop_id INTEGER, feature TEXT)');
 $pdo->exec('CREATE TABLE staff_permissions (user_id INTEGER, permission TEXT)');
 $service=new App\Services\DashboardService();
 $owner=$service->overview(['id'=>1,'shop_id'=>1,'role'=>'shop_owner'],7);

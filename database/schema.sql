@@ -163,3 +163,10 @@ CREATE TABLE IF NOT EXISTS stock_balances (
  FOREIGN KEY (shop_id,last_movement_id) REFERENCES stock_movements(shop_id,id) ON DELETE RESTRICT,
  CHECK (average_unit_cost >= 0)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS shop_disabled_features (
+    shop_id BIGINT UNSIGNED NOT NULL,
+    feature VARCHAR(40) NOT NULL,
+    PRIMARY KEY (shop_id, feature),
+    FOREIGN KEY (shop_id) REFERENCES shops(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;

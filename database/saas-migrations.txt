@@ -1,0 +1,5 @@
+add-sale-bike-snapshot.php
+product-pricing-modes.php
+sales-custom-items.php
+shop-features.php
+product-barcodes.php

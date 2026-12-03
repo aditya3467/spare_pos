@@ -1,6 +1,6 @@
 /* Bump VERSION whenever any file in STATIC_ASSETS changes. Never add PHP or API URLs. */
 'use strict';
-const VERSION = '2026.11.21.1';
+const VERSION = '2026.12.04.2';
 const BASE = new URL('./', self.location.href);
 const CACHE_PREFIX = `spare-shell:${encodeURIComponent(BASE.pathname)}:`;
 const CACHE_NAME = CACHE_PREFIX + VERSION;
@@ -12,6 +12,7 @@ const STATIC_ASSETS = [
  'assets/js/inventory.js', 'assets/js/pos.js', 'assets/js/categories.js',
  'assets/js/category-actions.js', 'assets/js/reports.js', 'assets/js/staff.js',
  'assets/js/invoice-print.js', 'assets/js/pwa.js',
+ 'assets/css/platform.css', 'assets/css/barcode.css', 'assets/js/barcode.js', 'assets/vendor/zxing/zxing-0.21.3.min.js',
  'assets/icons/app-icon.svg', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png',
  'assets/icons/maskable-192.png', 'assets/icons/maskable-512.png',
  'assets/icons/apple-touch-icon.png', 'assets/icons/favicon-32.png'

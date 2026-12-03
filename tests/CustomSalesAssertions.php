@@ -12,6 +12,10 @@ foreach (['236','50','0'] as $received) {
     $quoted=$sales->quote($customBill,$owner);
     salecheck($quoted['total']==='236.00' && $quoted['taxable']==='200.00','Custom goods respect inclusive GST');
     $customBill['quote_hash']=$quoted['quote_hash'];
+    if ($received !== '236') {
+        salereject(fn()=>$sales->complete($customBill,$owner,bin2hex(random_bytes(20))),'Underpaid custom invoice rejected');
+        continue;
+    }
     $posted=$sales->complete($customBill,$owner,bin2hex(random_bytes(20)));
     $sale=$sales->get($posted);
     salecheck(count($sale['custom'])===2 && !$sale['items'] && $sale['balance_due']===bcsub('236',$received,2),'Custom snapshots and payment balance');
@@ -26,3 +30,8 @@ foreach (['236','50','0'] as $received) {
     salecheck($report->summary($dates)['custom_profit']===$prior['custom_profit'] && count($sales->get($posted)['custom'])===2,'Custom cancellation preserves history and reverses profit');
 }
 salecheck($inventoryState()===$before,'Custom billing and cancellation preserve catalogue and stock');
+
+$features = array_keys(App\Services\ShopFeatures::definitions());
+App\Services\ShopFeatures::replace(1,array_diff($features,['custom_items']));
+salereject(fn()=>$sales->quote($customBill,$owner),'Disabled custom items rejected in checkout payload');
+App\Services\ShopFeatures::replace(1,$features);

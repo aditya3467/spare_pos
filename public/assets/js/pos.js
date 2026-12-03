@@ -40,7 +40,7 @@
   }
   previewCustom();customDialog.showModal();
  }
- $('pos-add-custom').addEventListener('click',()=>openCustom(null));
+ $('pos-add-custom')?.addEventListener('click',()=>openCustom(null));
  customForm.addEventListener('input',previewCustom);
  customForm.addEventListener('submit',event=>{
   event.preventDefault();
@@ -111,7 +111,7 @@
  $('pos-payment-dialog').addEventListener('cancel',e=>{if(pending)e.preventDefault();});
  $('pos-complete').addEventListener('click',async()=>{
   if(pending||!quote)return;if(!$('pos-confirm').checked){error('pos-payment-error','Confirm this bill and the payments received.');return;}
-  const received=payments.reduce((s,p)=>s+Number(p.amount||0),0);if(received<Number(quote.total)&&(!customer||root.dataset.credit!=='1')){error('pos-payment-error','Credit permission and a selected customer are required for outstanding balances.');return;}
+  const received=payments.reduce((sum,p)=>sum+Math.round(Number(p.amount||0)*100),0);if(received<Math.round(Number(quote.total)*100)){error('pos-payment-error','Collect the full invoice amount before completing the sale.');return;}
   if(payments.some(p=>!(Number(p.amount)>0)||(p.method!=='cash'&&!p.reference.trim()))){error('pos-payment-error','Enter positive payment amounts and references for non-cash payments.');return;}
   pending=true;$('pos-payment-dialog').querySelectorAll('button').forEach(b=>b.disabled=true);error('pos-payment-error','');
   try{const r=await request('/pos/complete',{...payload(),payments,request_key:key,quote_hash:quote.quote_hash,confirmed:'1'});sessionStorage.removeItem(storageKey);location.assign(r.url);}catch(e){error('pos-payment-error',e.message);if(e.message.includes('changed')){$('pos-payment-dialog').close();queueQuote();error('pos-error',e.message);}}finally{pending=false;$('pos-payment-dialog').querySelectorAll('button').forEach(b=>b.disabled=false);}

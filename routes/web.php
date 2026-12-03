@@ -36,3 +36,10 @@ foreach(['/reports','/reports/sales','/reports/profit','/reports/inventory','/re
 
 $router->add('GET','/staff/form',[App\Controllers\StaffController::class,'form'],[AuthMiddleware::class,RoleMiddleware::class]);
 $router->add('POST','/staff/save',[App\Controllers\StaffController::class,'save'],[AuthMiddleware::class,RoleMiddleware::class,CsrfMiddleware::class]);
+
+$platform = App\Middleware\SuperadminMiddleware::class;
+$router->add('GET', '/platform', [App\Controllers\PlatformController::class, 'dashboard'], [$platform]);
+$router->add('GET', '/platform/shops', [App\Controllers\PlatformController::class, 'index'], [$platform]);
+$router->add('GET', '/platform/shops/create', [App\Controllers\PlatformController::class, 'createForm'], [$platform]);
+$router->add('POST', '/platform/shops/create', [App\Controllers\PlatformController::class, 'create'], [$platform, CsrfMiddleware::class]);
+$router->add('POST', '/platform/shops/features', [App\Controllers\PlatformController::class, 'features'], [$platform, CsrfMiddleware::class]);
