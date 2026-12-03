@@ -7,6 +7,7 @@
     <label>Product barcode<input type="text" id="stock-barcode" maxlength="100" autocomplete="off" spellcheck="false"></label>
     <button type="button" class="button" id="stock-barcode-find">Find barcode</button>
     <button type="button" class="button" data-scan-barcode="stock-barcode">Scan Barcode</button>
+    <button type="button" class="button" data-photo-barcode="stock-barcode">Use phone camera</button>
     <span class="subtle-text" id="stock-barcode-status" role="status"></span>
     <?php if(can($user,'products.manage')): ?><a class="text-link" id="stock-barcode-add" href="<?= e(url('/products/form')) ?>" hidden>Add New Product</a><?php endif; ?>
 </div>

@@ -5,10 +5,12 @@
     const video = preview.querySelector('video');
     const marker = preview.querySelector('.barcode-focus-marker');
     const message = dialog.querySelector('[data-barcode-message]');
+    const photo = document.getElementById('barcode-photo');
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d', {willReadFrequently: true});
     let stream, timer, focusTimer, baseConstraints, generation = 0;
     let focusPending = false;
+    let photoTarget;
 
     function stop() {
         generation++;
@@ -120,6 +122,85 @@
         }();
     }
 
+    function createDecoder(zxing) {
+        const reader = new zxing.MultiFormatReader();
+        const upceReader = createUpceReader(zxing);
+        const formats = ['EAN_13', 'EAN_8', 'UPC_A', 'CODE_128'].map(format => zxing.BarcodeFormat[format]);
+        const hints = new Map([[zxing.DecodeHintType.POSSIBLE_FORMATS, formats], [zxing.DecodeHintType.TRY_HARDER, true]]);
+        reader.setHints(hints);
+
+        return () => {
+            const bitmap = () => new zxing.BinaryBitmap(
+                new zxing.HybridBinarizer(new zxing.HTMLCanvasElementLuminanceSource(canvas))
+            );
+            try {
+                return reader.decodeWithState(bitmap()).getText();
+            } catch (error) {
+                if (!(error instanceof zxing.NotFoundException)) throw error;
+                // The first decode can rotate its luminance source in place.
+                return upceReader.decode(bitmap(), hints).getText();
+            }
+        };
+    }
+
+    function scanned(input, value) {
+        stop();
+        dialog.close();
+        input.value = value;
+        input.dispatchEvent(new Event('barcode-scanned', {bubbles: true}));
+    }
+
+    async function scanPhoto(input, file) {
+        stop();
+        const scan = generation;
+        dialog.showModal();
+        message.textContent = 'Reading barcode from photo…';
+        const zxing = window.ZXing;
+        if (!zxing || !context || !window.createImageBitmap) {
+            message.textContent = 'Photo scanning is unavailable in this browser. Try live scanning or enter the barcode manually.';
+            return;
+        }
+
+        let image;
+        let drewPhoto = false;
+        try {
+            image = await window.createImageBitmap(file);
+            if (scan !== generation || !dialog.open) return;
+            const scale = Math.min(1, 2400 / Math.max(image.width, image.height));
+            const width = Math.max(1, Math.round(image.width * scale));
+            const height = Math.max(1, Math.round(image.height * scale));
+            const readBarcode = createDecoder(zxing);
+            for (const rotate of [false, true]) {
+                // A sideways barcode can be missed by the reader's internal rotation.
+                drewPhoto = true;
+                canvas.width = rotate ? height : width;
+                canvas.height = rotate ? width : height;
+                if (rotate) {
+                    context.translate(height, 0);
+                    context.rotate(Math.PI / 2);
+                }
+                context.drawImage(image, 0, 0, width, height);
+                try {
+                    const value = readBarcode();
+                    if (value) {
+                        scanned(input, value);
+                        return;
+                    }
+                } catch (error) {
+                    if (!(error instanceof zxing.ReaderException) && !(error instanceof zxing.NotFoundException)) throw error;
+                }
+            }
+            throw new zxing.NotFoundException();
+        } catch {
+            if (scan === generation && dialog.open) {
+                message.textContent = 'Could not read a barcode from this photo. Retake it with the flash on and keep the full barcode in focus, or enter it manually.';
+            }
+        } finally {
+            image?.close();
+            if (drewPhoto) canvas.width = canvas.height = 0;
+        }
+    }
+
     async function start(input) {
         stop();
         const scan = generation;
@@ -147,11 +228,7 @@
             baseConstraints = camera.getVideoTracks()[0]?.getConstraints?.() ?? {};
             preview.hidden = false;
             message.textContent = 'Hold the barcode steady in good light. Tap the preview to focus.';
-            const reader = new zxing.MultiFormatReader();
-            const upceReader = createUpceReader(zxing);
-            const formats = ['EAN_13', 'EAN_8', 'UPC_A', 'CODE_128'].map(format => zxing.BarcodeFormat[format]);
-            const hints = new Map([[zxing.DecodeHintType.POSSIBLE_FORMATS, formats], [zxing.DecodeHintType.TRY_HARDER, true]]);
-            reader.setHints(hints);
+            const readBarcode = createDecoder(zxing);
 
             function decode() {
                 if (scan !== generation || !dialog.open) return;
@@ -160,23 +237,9 @@
                     canvas.height = Math.max(1, Math.round(canvas.width * video.videoHeight / video.videoWidth));
                     context.drawImage(video, 0, 0, canvas.width, canvas.height);
                     try {
-                        const bitmap = () => new zxing.BinaryBitmap(
-                            new zxing.HybridBinarizer(new zxing.HTMLCanvasElementLuminanceSource(canvas))
-                        );
-                        let result;
-                        try {
-                            result = reader.decodeWithState(bitmap());
-                        } catch (error) {
-                            if (!(error instanceof zxing.NotFoundException)) throw error;
-                            // The first decode can rotate its luminance source in place.
-                            result = upceReader.decode(bitmap(), hints);
-                        }
-                        const value = result.getText();
+                        const value = readBarcode();
                         if (value) {
-                            stop();
-                            dialog.close();
-                            input.value = value;
-                            input.dispatchEvent(new Event('barcode-scanned', {bubbles: true}));
+                            scanned(input, value);
                             return;
                         }
                     } catch (error) {
@@ -200,9 +263,23 @@
     document.querySelectorAll('[data-scan-barcode]').forEach(button => {
         button.addEventListener('click', () => start(document.getElementById(button.dataset.scanBarcode)));
     });
+    document.querySelectorAll('[data-photo-barcode]').forEach(button => {
+        button.addEventListener('click', () => {
+            photoTarget = document.getElementById(button.dataset.photoBarcode);
+            photo.click();
+        });
+    });
+    photo.addEventListener('change', () => {
+        const file = photo.files[0];
+        const target = photoTarget;
+        photo.value = '';
+        photoTarget = null;
+        if (file && target) scanPhoto(target, file);
+    });
+    photo.addEventListener('cancel', () => { photoTarget = null; });
     preview.addEventListener('click', focusBarcode);
     dialog.querySelector('[data-barcode-close]').addEventListener('click', () => { stop(); dialog.close(); });
     dialog.addEventListener('cancel', stop);
     dialog.addEventListener('close', () => { if (!dialog.open) stop(); });
-    window.addEventListener('pagehide', () => { stop(); if (dialog.open) dialog.close(); });
+    window.addEventListener('pagehide', () => { photoTarget = null; stop(); if (dialog.open) dialog.close(); });
 })();

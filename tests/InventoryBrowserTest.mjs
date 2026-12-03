@@ -26,7 +26,7 @@ try{
  for(const width of [360,390,430]){await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});for(const route of ['/inventory','/inventory/movements','/inventory/in']){await go(route);await new Promise(r=>setTimeout(r,60));check(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),`${route} fits ${width}px`);} }
  await go('/inventory/in');
  // Independent barcode module patterns rendered into a real media stream.
- const fakeCamera = `window.fakeBarcodeCamera = (sample) => async () => {
+ const fakeCamera = `window.barcodeSample = (sample) => {
   const canvas=document.createElement('canvas');canvas.width=680;canvas.height=220;
   const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,680,220);
   const left=['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
@@ -45,9 +45,34 @@ try{
   const leftMargin=Math.floor((canvas.width-bits.length*5)/2);
   ctx.fillStyle='black';
   for(let i=0;i<bits.length;i++)if(bits[i]==='1')ctx.fillRect(leftMargin+i*5,20,5,180);
+  return canvas;
+ };
+ window.fakeBarcodeCamera = (sample) => async () => {
+  const canvas=window.barcodeSample(sample);
   const stream=canvas.captureStream(10);window.testCameraTrack=stream.getVideoTracks()[0];
   return stream;
  };`;
+ const pickPhoto = (sample, rotated = false) => `(async () => {
+  const input = document.getElementById('barcode-photo');
+  input.click = () => { window.photoPickerOpened = true; };
+  document.querySelector('[data-photo-barcode]').click();
+  let canvas = window.barcodeSample(${JSON.stringify(sample)});
+  if (${rotated}) {
+   const portrait = document.createElement('canvas');
+   portrait.width = canvas.height;
+   portrait.height = canvas.width;
+   const ctx = portrait.getContext('2d');
+   ctx.translate(portrait.width, 0);
+   ctx.rotate(Math.PI / 2);
+   ctx.drawImage(canvas, 0, 0);
+   canvas = portrait;
+  }
+  const blob = await new Promise(resolve => canvas.toBlob(resolve));
+  const files = new DataTransfer();
+  files.items.add(new File([blob], 'barcode.png', {type:'image/png'}));
+  input.files = files.files;
+  input.dispatchEvent(new Event('change', {bubbles:true}));
+ })()`;
  await evaluate(fakeCamera+`navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera('EAN-8');document.querySelector('[data-scan-barcode]').click()`);
  await until(`document.getElementById('stock-barcode-status').textContent==='Barcode matched.'`);
  check(await evaluate(`document.getElementById('inventory-operation').elements.product_id.value==='${login.product_id}' && window.testCameraTrack.readyState==='ended'`),'Camera frame selects stock SKU and releases camera');
@@ -109,8 +134,20 @@ try{
  await until(`document.querySelector('[data-barcode-message]').textContent.includes('No camera')`);
  await evaluate(`document.querySelector('[data-barcode-close]').click();document.getElementById('product-barcode').value='Manual 0001'`);
  check(await evaluate(`document.getElementById('product-barcode').value==='Manual 0001'`),'Manual entry still works after camera failure');
+ await evaluate(pickPhoto(false));
+ await until(`document.querySelector('[data-barcode-message]').textContent.includes('Could not read a barcode')`);
+ check(await evaluate(`window.photoPickerOpened && document.getElementById('barcode-photo').getAttribute('capture')==='environment' && document.getElementById('product-barcode').value==='Manual 0001'`),'Phone camera button requests a rear-camera photo and preserves the value on failure');
+ await evaluate(`document.querySelector('[data-barcode-close]').click();
+ const input=document.getElementById('barcode-photo');document.querySelector('[data-photo-barcode]').click();input.dispatchEvent(new Event('cancel'))`);
+ check(await evaluate(`!document.getElementById('barcode-scanner').open && document.getElementById('product-barcode').value==='Manual 0001'`),'Cancelling the photo picker leaves the field unchanged');
+ await evaluate(pickPhoto('UPC-E'));
+ await until(`document.getElementById('product-barcode').value==='04252614' && !document.getElementById('barcode-scanner').open`);
+ check(await evaluate(`document.getElementById('barcode-photo').files.length===0`),'UPC-E photo fills Add Product and releases the file');
  await go('/products/form',{id:login.product_id});
  check(await evaluate(`document.getElementById('product-barcode').value==='01234565'`),'Edit Product shows stored barcode');
+ await evaluate(fakeCamera + pickPhoto('Code 128', true));
+ await until(`document.getElementById('product-barcode').value==='SP-001' && !document.getElementById('barcode-scanner').open`);
+ check(true,'Edit Product decodes a rotated Code 128 photo');
  await evaluate(fakeCamera+`document.getElementById('product-barcode').value='';navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera('EAN-8');document.querySelector('[data-scan-barcode]').click()`);
  await until(`document.getElementById('product-barcode').value==='01234565' && !document.getElementById('barcode-scanner').open`);
  check(await evaluate(`window.testCameraTrack.readyState==='ended'`),'Edit Product camera scan fills barcode and stops');
@@ -119,6 +156,9 @@ try{
  await evaluate(`window.dispatchEvent(new PageTransitionEvent('pagehide'))`);
  check(await evaluate(`window.testCameraTrack.readyState==='ended' && !document.getElementById('barcode-scanner').open`),'Leaving Edit Product releases the camera');
  await go('/inventory/in');
+ await evaluate(fakeCamera + pickPhoto('EAN-8'));
+ await until(`document.getElementById('stock-barcode-status').textContent==='Barcode matched.'`);
+ check(await evaluate(`document.getElementById('inventory-operation').elements.product_id.value==='${login.product_id}' && !document.getElementById('barcode-scanner').open`),'Barcode photo selects the exact Stock In product');
  await shot('inventory-form-mobile.png');await go('/inventory/movements');check(await evaluate(`getComputedStyle(document.querySelector('.inventory-table tbody tr')).display==='grid'`),'Mobile history uses cards');await shot('inventory-history-mobile.png');
  check(errors.length===0,'No browser exceptions');console.log(`PASS: ${checks} inventory browser checks.`);
 }finally{if(socket?.readyState===1){try{await send('Browser.close');}catch{}socket.close();}chrome.kill();}
