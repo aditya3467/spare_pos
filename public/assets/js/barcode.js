@@ -10,10 +10,13 @@
     const context = canvas.getContext('2d', {willReadFrequently: true});
     let stream, timer, focusTimer, baseConstraints, generation = 0;
     let focusPending = false;
-    let photoTarget;
+    let activeInput, photoPicker;
+    let liveScanning = false;
 
     function stop() {
         generation++;
+        liveScanning = false;
+        photoPicker = null;
         clearTimeout(timer);
         clearTimeout(focusTimer);
         focusPending = false;
@@ -153,7 +156,6 @@
     async function scanPhoto(input, file) {
         stop();
         const scan = generation;
-        dialog.showModal();
         message.textContent = 'Reading barcode from photo…';
         const zxing = window.ZXing;
         if (!zxing || !context || !window.createImageBitmap) {
@@ -201,10 +203,9 @@
         }
     }
 
-    async function start(input) {
+    async function startLive(input) {
         stop();
         const scan = generation;
-        dialog.showModal();
         message.textContent = 'Starting camera…';
         if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
             message.textContent = 'Camera scanning requires HTTPS and a supported browser. You can enter the barcode manually.';
@@ -215,6 +216,7 @@
             message.textContent = 'The barcode reader is unavailable. Enter the barcode manually.';
             return;
         }
+        liveScanning = true;
         try {
             const camera = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}}});
             if (scan !== generation || !dialog.open) {
@@ -261,25 +263,35 @@
     }
 
     document.querySelectorAll('[data-scan-barcode]').forEach(button => {
-        button.addEventListener('click', () => start(document.getElementById(button.dataset.scanBarcode)));
-    });
-    document.querySelectorAll('[data-photo-barcode]').forEach(button => {
         button.addEventListener('click', () => {
-            photoTarget = document.getElementById(button.dataset.photoBarcode);
-            photo.click();
+            activeInput = document.getElementById(button.dataset.scanBarcode);
+            dialog.showModal();
+            startLive(activeInput);
         });
+    });
+    dialog.querySelector('[data-photo-barcode]').addEventListener('click', () => {
+        if (!dialog.open || photoPicker) return;
+        const picker = {resumeLive: liveScanning, previousMessage: message.textContent};
+        stop();
+        photoPicker = picker;
+        message.textContent = 'Take a photo with the full barcode in focus.';
+        photo.click();
     });
     photo.addEventListener('change', () => {
         const file = photo.files[0];
-        const target = photoTarget;
         photo.value = '';
-        photoTarget = null;
-        if (file && target) scanPhoto(target, file);
+        if (file && photoPicker && dialog.open) scanPhoto(activeInput, file);
     });
-    photo.addEventListener('cancel', () => { photoTarget = null; });
+    photo.addEventListener('cancel', () => {
+        const picker = photoPicker;
+        photoPicker = null;
+        if (!picker || !dialog.open) return;
+        if (picker.resumeLive) startLive(activeInput);
+        else message.textContent = picker.previousMessage;
+    });
     preview.addEventListener('click', focusBarcode);
     dialog.querySelector('[data-barcode-close]').addEventListener('click', () => { stop(); dialog.close(); });
     dialog.addEventListener('cancel', stop);
     dialog.addEventListener('close', () => { if (!dialog.open) stop(); });
-    window.addEventListener('pagehide', () => { photoTarget = null; stop(); if (dialog.open) dialog.close(); });
+    window.addEventListener('pagehide', () => { stop(); if (dialog.open) dialog.close(); });
 })();
