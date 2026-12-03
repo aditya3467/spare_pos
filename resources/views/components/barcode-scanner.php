@@ -7,6 +7,9 @@
         <button type="button" class="button" data-barcode-close autofocus>Close</button>
     </div>
     <p>Position the barcode inside the camera preview.</p>
-    <video playsinline muted hidden aria-label="Barcode camera preview"></video>
+    <button class="barcode-preview" type="button" data-barcode-preview aria-label="Camera preview. Tap the barcode to focus." hidden>
+        <video playsinline muted aria-hidden="true"></video>
+        <span class="barcode-focus-marker" aria-hidden="true" hidden></span>
+    </button>
     <p role="status" data-barcode-message></p>
 </dialog>

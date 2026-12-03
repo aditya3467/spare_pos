@@ -1,19 +1,65 @@
 (() => {
     const dialog = document.getElementById('barcode-scanner');
     if (!dialog) return;
-    const video = dialog.querySelector('video');
+    const preview = dialog.querySelector('[data-barcode-preview]');
+    const video = preview.querySelector('video');
+    const marker = preview.querySelector('.barcode-focus-marker');
     const message = dialog.querySelector('[data-barcode-message]');
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d', {willReadFrequently: true});
-    let stream, timer, generation = 0;
+    let stream, timer, focusTimer, baseConstraints, generation = 0;
+    let focusPending = false;
 
     function stop() {
         generation++;
         clearTimeout(timer);
+        clearTimeout(focusTimer);
+        focusPending = false;
+        marker.hidden = true;
         stream?.getTracks().forEach(track => track.stop());
         stream = null;
         video.srcObject = null;
-        video.hidden = true;
+        preview.hidden = true;
+    }
+
+    async function focusBarcode(event) {
+        const track = stream?.getVideoTracks()[0];
+        if (!track || preview.hidden || focusPending || track.readyState !== 'live') return;
+
+        const bounds = video.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) return;
+        const x = event.detail ? (event.clientX - bounds.left) / bounds.width : 0.5;
+        const y = event.detail ? (event.clientY - bounds.top) / bounds.height : 0.5;
+        if (x < 0 || x > 1 || y < 0 || y > 1) return;
+
+        const modes = track.getCapabilities?.().focusMode ?? [];
+        const mode = modes.includes('single-shot') ? 'single-shot' : modes.includes('continuous') ? 'continuous' : null;
+        const supportsPoint = navigator.mediaDevices.getSupportedConstraints?.().pointsOfInterest === true;
+        if (!track.applyConstraints || (!mode && !supportsPoint)) {
+            message.textContent = 'Tap-to-focus is unavailable on this camera. Hold the barcode steady or move slightly farther away.';
+            return;
+        }
+        const focus = {};
+        if (mode) focus.focusMode = mode;
+        if (supportsPoint) focus.pointsOfInterest = [{x, y}];
+
+        const scan = generation;
+        focusPending = true;
+        try {
+            await track.applyConstraints({...baseConstraints, advanced: [...(baseConstraints.advanced ?? []), focus]});
+            if (scan !== generation || !dialog.open) return;
+            const frame = preview.getBoundingClientRect();
+            marker.style.left = `${bounds.left + x * bounds.width - frame.left}px`;
+            marker.style.top = `${bounds.top + y * bounds.height - frame.top}px`;
+            marker.hidden = false;
+            clearTimeout(focusTimer);
+            focusTimer = setTimeout(() => { marker.hidden = true; }, 850);
+            message.textContent = mode && !supportsPoint ? 'Autofocus requested.' : 'Focus requested. Hold the barcode steady.';
+        } catch {
+            if (scan === generation) message.textContent = 'The camera could not refocus. Try moving the barcode slightly farther away.';
+        } finally {
+            if (scan === generation) focusPending = false;
+        }
     }
 
     function cameraError(error) {
@@ -98,8 +144,9 @@
             video.srcObject = camera;
             await video.play();
             if (scan !== generation || !dialog.open) return;
-            video.hidden = false;
-            message.textContent = 'Hold the barcode steady in good light.';
+            baseConstraints = camera.getVideoTracks()[0]?.getConstraints?.() ?? {};
+            preview.hidden = false;
+            message.textContent = 'Hold the barcode steady in good light. Tap the preview to focus.';
             const reader = new zxing.MultiFormatReader();
             const upceReader = createUpceReader(zxing);
             const formats = ['EAN_13', 'EAN_8', 'UPC_A', 'CODE_128'].map(format => zxing.BarcodeFormat[format]);
@@ -153,6 +200,7 @@
     document.querySelectorAll('[data-scan-barcode]').forEach(button => {
         button.addEventListener('click', () => start(document.getElementById(button.dataset.scanBarcode)));
     });
+    preview.addEventListener('click', focusBarcode);
     dialog.querySelector('[data-barcode-close]').addEventListener('click', () => { stop(); dialog.close(); });
     dialog.addEventListener('cancel', stop);
     dialog.addEventListener('close', () => { if (!dialog.open) stop(); });

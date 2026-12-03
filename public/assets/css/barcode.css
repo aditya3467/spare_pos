@@ -18,4 +18,31 @@
 .barcode-dialog::backdrop { background: rgb(26 41 32 / 60%); }
 .barcode-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .barcode-heading h2 { margin: 0; }
-.barcode-dialog video { width: 100%; max-height: 48vh; background: #202622; border-radius: 8px; }
+.barcode-preview {
+    display: block;
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    border: 0;
+    border-radius: 8px;
+    background: #202622;
+    padding: 0;
+    cursor: crosshair;
+    touch-action: manipulation;
+}
+.barcode-preview video {
+    display: block;
+    max-width: 100%;
+    max-height: 48vh;
+    margin: auto;
+}
+.barcode-focus-marker {
+    position: absolute;
+    width: 42px;
+    height: 42px;
+    border: 2px solid #fff;
+    border-radius: 6px;
+    box-shadow: 0 0 0 1px #1a2a20;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
