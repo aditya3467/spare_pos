@@ -68,9 +68,9 @@
     }
 
     function cameraError(error) {
-        if (error.name === 'NotAllowedError' || error.name === 'SecurityError') return 'Camera access was denied. Allow camera access or enter the barcode manually.';
-        if (error.name === 'NotFoundError' || error.name === 'OverconstrainedError') return 'No camera is available. Enter the barcode manually.';
-        return 'The camera could not be started. Close other apps using it or enter the barcode manually.';
+        if (error.name === 'NotAllowedError' || error.name === 'SecurityError') return 'Camera access was denied. Allow camera access or try Use phone camera.';
+        if (error.name === 'NotFoundError' || error.name === 'OverconstrainedError') return 'No live camera is available. Try Use phone camera.';
+        return 'The camera could not be started. Close other apps using it or try Use phone camera.';
     }
 
     // UPC-E adaptation of ZXing's Apache-2.0 UPCEReader. The bundled 0.21.3
@@ -146,8 +146,40 @@
         };
     }
 
-    function scanned(input, value) {
+    async function scanned(input, value) {
         stop();
+        if (input.dataset.barcodeLookup) {
+            const scan = generation;
+            message.textContent = 'Checking barcode…';
+            const url = new URL(input.dataset.barcodeLookup, location.href);
+            url.searchParams.set('barcode', value);
+            try {
+                const response = await fetch(url, {headers: {Accept: 'application/json'}});
+                const data = await response.json();
+                if (scan !== generation || !dialog.open) return;
+                if (!response.ok) {
+                    message.textContent = data.error || 'Could not check this barcode. Scan it again.';
+                    return;
+                }
+                const product = data.product;
+                if (product && String(product.id) !== input.dataset.productId) {
+                    const conflict = document.getElementById('barcode-conflict');
+                    const link = conflict.querySelector('#barcode-conflict-link');
+                    const action = product.archived
+                        ? 'This product is archived. You can view its details.'
+                        : 'Open the existing product if you need to make changes.';
+                    conflict.querySelector('#barcode-conflict-message').textContent = `This barcode already belongs to ${product.name}. ${action}`;
+                    link.href = product.url;
+                    link.textContent = product.archived ? 'View product' : 'Edit product';
+                    dialog.close();
+                    conflict.showModal();
+                    return;
+                }
+            } catch {
+                if (scan === generation && dialog.open) message.textContent = 'Could not check this barcode. Scan it again.';
+                return;
+            }
+        }
         dialog.close();
         input.value = value;
         input.dispatchEvent(new Event('barcode-scanned', {bubbles: true}));
@@ -159,7 +191,7 @@
         message.textContent = 'Reading barcode from photo…';
         const zxing = window.ZXing;
         if (!zxing || !context || !window.createImageBitmap) {
-            message.textContent = 'Photo scanning is unavailable in this browser. Try live scanning or enter the barcode manually.';
+            message.textContent = 'Photo scanning is unavailable in this browser. Reopen the scanner to try live scanning.';
             return;
         }
 
@@ -195,7 +227,7 @@
             throw new zxing.NotFoundException();
         } catch {
             if (scan === generation && dialog.open) {
-                message.textContent = 'Could not read a barcode from this photo. Retake it with the flash on and keep the full barcode in focus, or enter it manually.';
+                message.textContent = 'Could not read a barcode from this photo. Retake it with the flash on and keep the full barcode in focus.';
             }
         } finally {
             image?.close();
@@ -208,12 +240,12 @@
         const scan = generation;
         message.textContent = 'Starting camera…';
         if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-            message.textContent = 'Camera scanning requires HTTPS and a supported browser. You can enter the barcode manually.';
+            message.textContent = 'Live scanning requires HTTPS and a supported browser. Try Use phone camera.';
             return;
         }
         const zxing = window.ZXing;
         if (!zxing || !context) {
-            message.textContent = 'The barcode reader is unavailable. Enter the barcode manually.';
+            message.textContent = 'The barcode reader is unavailable. Reload the page to try again.';
             return;
         }
         liveScanning = true;
@@ -247,7 +279,7 @@
                     } catch (error) {
                         if (!(error instanceof zxing.ReaderException) && !(error instanceof zxing.NotFoundException)) {
                             stop();
-                            message.textContent = 'The barcode could not be read. Enter it manually.';
+                            message.textContent = 'The barcode could not be read. Try Use phone camera.';
                             return;
                         }
                     }

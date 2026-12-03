@@ -105,6 +105,7 @@ final class ProductService {
    if($existing && (string)($input['lock_version']??'')!==(string)$existing['lock_version'])throw new DomainException('This product changed since you opened it. Reload before editing.');
    $d=$this->validate($input,$actor,$existing,$import);
    $fields=array_intersect_key($d,array_flip(['name','barcode','description','part_number','rack_location','hsn_code','category_id','subcategory_id','brand_id','tax_rate_id','purchase_price','selling_price','mrp','purchase_discount','selling_discount','reorder_level','status']));
+   if($existing && !array_key_exists('part_number',$input))unset($fields['part_number']);
    if($id){$q=$pdo->prepare('UPDATE products SET '.implode(',',array_map(fn($k)=>"$k=?",array_keys($fields))).',lock_version=lock_version+1 WHERE shop_id=? AND id=?');$q->execute([...array_values($fields),$this->shop,$id]);}
    else {
     $q=$pdo->prepare("SELECT id FROM units WHERE shop_id=? AND code='ITEM'");$q->execute([$this->shop]);$internal=$q->fetchColumn();if(!$internal){$pdo->prepare("INSERT INTO units (shop_id,name,code) VALUES (?,'Item','ITEM')")->execute([$this->shop]);$internal=$pdo->lastInsertId();}
@@ -112,9 +113,14 @@ final class ProductService {
     $q=$pdo->prepare('INSERT INTO products ('.implode(',',array_keys($fields)).') VALUES ('.implode(',',array_fill(0,count($fields),'?')).')');$q->execute(array_values($fields));$id=(int)$pdo->lastInsertId();
     StockService::opening($pdo,$this->shop,$id,$d['opening_quantity'],$d['opening_cost'],$d['opening_date'],(int)$actor['id'],$creationKey);
    }
-   foreach(['product_aliases','product_specifications'] as $table)$pdo->prepare("DELETE FROM $table WHERE shop_id=? AND product_id=?")->execute([$this->shop,$id]);
-   foreach($d['aliases'] as $alias)$pdo->prepare('INSERT INTO product_aliases (shop_id,product_id,alias) VALUES (?,?,?)')->execute([$this->shop,$id,$alias]);
-   foreach($d['specifications'] as $spec)$pdo->prepare('INSERT INTO product_specifications (shop_id,product_id,label,value) VALUES (?,?,?,?)')->execute([$this->shop,$id,$spec['label'],$spec['value']]);
+   if(array_key_exists('aliases',$input)){
+    if($existing)$pdo->prepare('DELETE FROM product_aliases WHERE shop_id=? AND product_id=?')->execute([$this->shop,$id]);
+    foreach($d['aliases'] as $alias)$pdo->prepare('INSERT INTO product_aliases (shop_id,product_id,alias) VALUES (?,?,?)')->execute([$this->shop,$id,$alias]);
+   }
+   if(array_key_exists('specifications',$input)){
+    if($existing)$pdo->prepare('DELETE FROM product_specifications WHERE shop_id=? AND product_id=?')->execute([$this->shop,$id]);
+    foreach($d['specifications'] as $spec)$pdo->prepare('INSERT INTO product_specifications (shop_id,product_id,label,value) VALUES (?,?,?,?)')->execute([$this->shop,$id,$spec['label'],$spec['value']]);
+   }
    $old=[];if($existing)foreach($existing['fitments'] as $f)$old[$f['identity_hash']]=$f;
    $pdo->prepare('DELETE FROM product_fitments WHERE shop_id=? AND product_id=?')->execute([$this->shop,$id]);
    foreach($d['fitments'] as $f){

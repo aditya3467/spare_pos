@@ -112,14 +112,24 @@ try{
  check(await evaluate(`window.testCameraTrack.readyState==='ended'`),'Closing releases live camera');
  await evaluate(`navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError')};document.querySelector('[data-scan-barcode]').click()`);
  await until(`document.querySelector('[data-barcode-message]').textContent.includes('denied')`);
- await evaluate(`document.querySelector('[data-barcode-close]').click();document.getElementById('stock-barcode').value='00000000';document.getElementById('stock-barcode-find').click()`);
+ await evaluate(`document.querySelector('[data-barcode-close]').click();navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera('Code 128');document.querySelector('[data-scan-barcode]').click()`);
  await until(`!document.getElementById('stock-barcode-add').hidden`);
  await evaluate(`document.getElementById('stock-barcode-add').click()`);
- await until(`document.readyState==='complete' && document.getElementById('product-barcode')?.value==='00000000'`);
+ await until(`document.readyState==='complete' && document.getElementById('product-barcode')?.value==='SP-001'`);
+ check(await evaluate(`!document.querySelector('[name="part_number"], [name="aliases"], [data-add-specification]') && !!document.querySelector('[data-scan-barcode]')`),'Add Product keeps barcode scanning and omits the removed fields');
  check(await evaluate(`document.querySelector('input[name="id"]')?.value!=='${login.product_id}'`),'Unknown barcode opens unsaved Add Product form');
  await evaluate(fakeCamera+`navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera('EAN-8');document.querySelector('[data-scan-barcode]').click()`);
- await until(`document.getElementById('product-barcode').value==='01234565' && !document.getElementById('barcode-scanner').open`);
- check(await evaluate(`window.testCameraTrack.readyState==='ended'`),'Add Product camera scan fills barcode and stops');
+ await until(`document.getElementById('barcode-conflict').open`);
+ check(await evaluate(`window.testCameraTrack.readyState==='ended' && document.getElementById('product-barcode').value==='SP-001'
+  && document.getElementById('barcode-conflict-message').textContent.includes('Edited inventory pad')
+  && new URL(document.getElementById('barcode-conflict-link').href).searchParams.get('id')==='${login.product_id}'`),'Duplicate scan offers the existing product and preserves the draft barcode');
+ await evaluate(`document.querySelector('#barcode-conflict button').click();navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera('EAN-8');document.querySelector('[data-scan-barcode]').click()`);
+ await until(`document.getElementById('barcode-conflict').open`);
+ await evaluate(`document.getElementById('barcode-conflict-link').click()`);
+ await until(`document.querySelector('#product-form [name=id]')?.value==='${login.product_id}'`);
+ check(await evaluate(`document.getElementById('product-barcode').value==='01234565'`),'Edit product opens the matched record');
+ await go('/products/form',{barcode:'SP-001'});
+ await evaluate(fakeCamera);
  for(const [format,value] of [['EAN-13','4006381333931'],['UPC-A','036000291452'],['UPC-E','04252614'],['Code 128','SP-001']]){
   await evaluate(`document.getElementById('product-barcode').value='';navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera(${JSON.stringify(format)});document.querySelector('[data-scan-barcode]').click()`);
   try {
@@ -131,15 +141,15 @@ try{
   check(await evaluate(`window.testCameraTrack.readyState==='ended'`),format+' decodes exactly and stops the camera');
  }
  await evaluate(`navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Unavailable','NotFoundError')};document.querySelector('[data-scan-barcode]').click()`);
- await until(`document.querySelector('[data-barcode-message]').textContent.includes('No camera')`);
- await evaluate(`document.querySelector('[data-barcode-close]').click();document.getElementById('product-barcode').value='Manual 0001'`);
- check(await evaluate(`document.getElementById('product-barcode').value==='Manual 0001'`),'Manual entry still works after camera failure');
+ await until(`document.querySelector('[data-barcode-message]').textContent.includes('No live camera')`);
+ await evaluate(`document.querySelector('[data-barcode-close]').click()`);
+ check(await evaluate(`document.getElementById('product-barcode').value==='SP-001' && document.getElementById('product-barcode').readOnly`),'Existing scan displays in a read-only barcode field after camera failure');
  check(await evaluate(`const button = document.querySelector('[data-photo-barcode]');
  button.closest('#barcode-scanner') && button.getClientRects().length===0`),'Phone camera option is only available inside the scanner');
  await evaluate(`document.querySelector('[data-scan-barcode]').click()`);
  await evaluate(pickPhoto(false));
  await until(`document.querySelector('[data-barcode-message]').textContent.includes('Could not read a barcode')`);
- check(await evaluate(`window.photoPickerOpened && document.getElementById('barcode-photo').getAttribute('capture')==='environment' && document.getElementById('product-barcode').value==='Manual 0001'`),'Phone camera button requests a rear-camera photo and preserves the value on failure');
+ check(await evaluate(`window.photoPickerOpened && document.getElementById('barcode-photo').getAttribute('capture')==='environment' && document.getElementById('product-barcode').value==='SP-001'`),'Phone camera button requests a rear-camera photo and preserves the value on failure');
  await evaluate(`document.querySelector('[data-barcode-close]').click();
  navigator.mediaDevices.getUserMedia=window.fakeBarcodeCamera(false);document.querySelector('[data-scan-barcode]').click()`);
  await until(`!document.querySelector('[data-barcode-preview]').hidden`);
@@ -147,7 +157,7 @@ try{
  check(await evaluate(`window.previousTrack.readyState==='ended' && document.querySelector('[data-barcode-preview]').hidden`),'Opening the phone picker releases the live camera');
  await evaluate(`document.getElementById('barcode-photo').dispatchEvent(new Event('cancel'))`);
  await until(`!document.querySelector('[data-barcode-preview]').hidden`);
- check(await evaluate(`document.getElementById('barcode-scanner').open && window.testCameraTrack!==window.previousTrack && document.getElementById('product-barcode').value==='Manual 0001'`),'Cancelling the phone picker resumes live scanning and preserves the field');
+ check(await evaluate(`document.getElementById('barcode-scanner').open && window.testCameraTrack!==window.previousTrack && document.getElementById('product-barcode').value==='SP-001'`),'Cancelling the phone picker resumes live scanning and preserves the field');
  await evaluate(pickPhoto('UPC-E'));
  await until(`document.getElementById('product-barcode').value==='04252614' && !document.getElementById('barcode-scanner').open`);
  check(await evaluate(`document.getElementById('barcode-photo').files.length===0`),'UPC-E photo fills Add Product and releases the file');

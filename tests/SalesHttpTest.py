@@ -22,6 +22,12 @@ check(call(staff,'/sales')[0]==403 and call(staff,'/sales/settings')[0]==403,'Hi
 check(call(owner,'/pos/complete',{'payload':'{}'})[0]==403,'CSRF enforced')
 for query in ['OEM-SALE','local brake','Sales Disc']:
  status,s,_=call(owner,'/pos/search',params={'q':query});check(status==200 and json.loads(s)['products'],'Search '+query)
+status,s,_=call(owner,'/pos/search',params={'barcode':'01234565'})
+rows=json.loads(s)['products']
+check(status==200 and [row['id'] for row in rows]==[login['product_id']] and rows[0]['selling_price']=='118.00','Exact barcode returns the priced product and preserves the leading zero')
+status,s,_=call(owner,'/pos/search',params={'barcode':'OEM-SALE','q':'OEM-SALE'})
+check(status==200 and json.loads(s)['products']==[],'Barcode lookup does not fall back to text search')
+check(call(staff,'/pos/search',params={'barcode':'01234565'})[0]==403,'Barcode lookup requires POS permission')
 d={'items':[{'product_id':str(login['product_id']),'quantity':'1','discount':'0'}],'place_of_supply':'27','customer_id':'','bill_discount':'0','payments':[{'method':'cash','amount':'120','reference':''}],'confirmed':'1','request_key':'a'*40}
 status,s,_=call(owner,'/pos/quote',{'csrf':csrf,'payload':json.dumps(d)});q=json.loads(s)['quote'];check(status==200 and q['total']=='118.00','Server quote endpoint');d['quote_hash']=q['quote_hash']
 status,s,_=call(owner,'/pos/complete',{'csrf':csrf,'payload':json.dumps(d)});result=json.loads(s);check(status==200 and result['id'],'Complete sale endpoint');sid=result['id']

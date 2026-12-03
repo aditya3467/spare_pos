@@ -91,7 +91,59 @@
  $('pos-bill-discount').addEventListener('input',()=>{collectedDrivesDiscount=false;const value=Number($('pos-bill-discount').value);if(value<0)$('pos-bill-discount').value='0';const max=Number($('pos-bill-discount').max||0);if(max>0&&Number($('pos-bill-discount').value)>max)$('pos-bill-discount').value=max.toFixed(2);queueQuote();});
  $('pos-amount-collected').addEventListener('input',()=>{collectedTouched=true;const value=$('pos-amount-collected').value;if(value===''){collectedDrivesDiscount=false;updateBalance();save();return;}if(Number(value)<0)$('pos-amount-collected').value='0';collectedDrivesDiscount=true;queueQuote();});
  $('pos-clear').addEventListener('click',()=>{if((!cart.length&&!labour.length&&!custom.length)||confirm('Clear all items from this bill?')){cart=[];custom=[];labour=[];renderLabour();customer=null;collectedTouched=false;collectedDrivesDiscount=false;key=crypto.getRandomValues(new Uint8Array(20)).reduce((s,n)=>s+n.toString(16).padStart(2,'0'),'');$('pos-bill-discount').value='0.00';$('pos-amount-collected').value='0.00';customerLabel();renderCart();queueQuote();}});
- $('pos-search').addEventListener('input',()=>{const seq=++searchSeq;clearTimeout(searchTimer);searchAbort?.abort();const q=$('pos-search').value.trim();if(!q){$('pos-results').replaceChildren();$('pos-search-status').textContent='Type to find products.';return;}$('pos-search-status').textContent='Searching…';searchTimer=setTimeout(async()=>{searchAbort=new AbortController();try{const u=endpoint('/pos/search');u.searchParams.set('q',q);const r=await fetch(u,{headers:{Accept:'application/json'},signal:searchAbort.signal});const data=await r.json();if(seq!==searchSeq)return;if(!r.ok)throw new Error(data.error||'Product search failed.');$('pos-results').replaceChildren();for(const p of data.products){const row=document.createElement('article'),[availability,status]=stockState(p),bikes=String(p.bikes||'').split(',').map(value=>value.trim()).filter(Boolean),visible=bikes.slice(0,3),remaining=Math.max(0,bikes.length-visible.length);row.className='pos-result';row.innerHTML=`<div class="pos-result-content"><div class="pos-result-heading"><strong>${esc(p.name)}</strong><span class="pos-stock-status is-${status}">${availability}</span></div><div class="pos-result-meta"><span>SKU ${esc(p.sku)}</span><span>${esc(p.brand_name||'No brand')}</span></div><div class="pos-result-facts"><div class="pos-result-price"><small>Selling price / unit</small><strong>${money(p.selling_price)}</strong></div><div class="pos-result-stock"><small>Available stock</small><strong>${quantity(p.quantity,p.unit_decimal_places)}${p.unit_name?' '+esc(p.unit_name):''}</strong></div></div>${visible.length?`<div class="pos-result-bikes" aria-label="Compatible bikes">${visible.map(bike=>`<span class="pos-bike-tag">${esc(bike)}</span>`).join('')}${remaining?`<span class="pos-bike-tag pos-bike-more">+${remaining} more</span>`:''}</div>`:''}</div><button type="button" class="button button-small pos-result-add" ${status==='out'?'disabled':''}>Add</button>`;row.querySelector('button').addEventListener('click',event=>add(p,event.currentTarget));$('pos-results').append(row);}$('pos-search-status').textContent=data.products.length?`${data.products.length} matches${data.products.length===20?' · refine search for more':''}`:'No products match this search.';}catch(e){if(e.name!=='AbortError'&&seq===searchSeq)$('pos-search-status').textContent=e.message;}},275);});
+ function renderProductResults(products) {
+  const results = $('pos-results');
+  results.replaceChildren();
+  for (const p of products) {
+   const row = document.createElement('article');
+   const [availability, status] = stockState(p);
+   const bikes = String(p.bikes || '').split(',').map(value => value.trim()).filter(Boolean);
+   const visible = bikes.slice(0, 3);
+   const remaining = bikes.length - visible.length;
+   row.className = 'pos-result';
+   row.innerHTML = `<div class="pos-result-content"><div class="pos-result-heading"><strong>${esc(p.name)}</strong><span class="pos-stock-status is-${status}">${availability}</span></div><div class="pos-result-meta"><span>SKU ${esc(p.sku)}</span><span>${esc(p.brand_name||'No brand')}</span></div><div class="pos-result-facts"><div class="pos-result-price"><small>Selling price / unit</small><strong>${money(p.selling_price)}</strong></div><div class="pos-result-stock"><small>Available stock</small><strong>${quantity(p.quantity,p.unit_decimal_places)}${p.unit_name?' '+esc(p.unit_name):''}</strong></div></div>${visible.length?`<div class="pos-result-bikes" aria-label="Compatible bikes">${visible.map(bike=>`<span class="pos-bike-tag">${esc(bike)}</span>`).join('')}${remaining?`<span class="pos-bike-tag pos-bike-more">+${remaining} more</span>`:''}</div>`:''}</div><button type="button" class="button button-small pos-result-add" ${status==='out'?'disabled':''}>Add</button>`;
+   row.querySelector('button').addEventListener('click', event => add(p, event.currentTarget));
+   results.append(row);
+  }
+ }
+ function searchProducts(byBarcode = false) {
+  const seq = ++searchSeq;
+  clearTimeout(searchTimer);
+  searchAbort?.abort();
+  const query = $('pos-search').value.trim();
+  const status = $('pos-search-status');
+  if (!query || byBarcode) $('pos-results').replaceChildren();
+  if (!query) {
+   status.textContent = 'Type to find products.';
+   return;
+  }
+  status.textContent = byBarcode ? 'Looking up barcode…' : 'Searching…';
+  async function load() {
+   searchAbort = new AbortController();
+   try {
+    const url = endpoint('/pos/search');
+    url.searchParams.set(byBarcode ? 'barcode' : 'q', query);
+    const response = await fetch(url, {headers: {Accept:'application/json'}, signal: searchAbort.signal});
+    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Product search failed.');
+    const data = await response.json();
+    if (seq !== searchSeq) return;
+    if (!response.ok) throw new Error(data.error || 'Product search failed.');
+    renderProductResults(data.products);
+    if (byBarcode) {
+     status.textContent = data.products.length ? 'Barcode matched.' : 'No data available.';
+    } else {
+     const count = data.products.length;
+     status.textContent = count ? `${count} matches${count === 20 ? ' · refine search for more' : ''}` : 'No products match this search.';
+    }
+   } catch (error) {
+    if (error.name !== 'AbortError' && seq === searchSeq) status.textContent = error.message;
+   }
+  }
+  if (byBarcode) load();
+  else searchTimer = setTimeout(load, 275);
+ }
+ $('pos-search').addEventListener('input', () => searchProducts());
+ $('pos-search').addEventListener('barcode-scanned', () => searchProducts(true));
  $('pos-search').addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();$('pos-results').querySelector('button:not(:disabled)')?.focus();}});
  $('pos-results').addEventListener('keydown',e=>{const buttons=[...$('pos-results').querySelectorAll('button:not(:disabled)')],i=buttons.indexOf(document.activeElement);if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();buttons[Math.max(0,Math.min(buttons.length-1,i+(e.key==='ArrowDown'?1:-1)))]?.focus();}});
  async function findCustomers(){const seq=++customerSeq;const u=endpoint('/pos/customers');u.searchParams.set('q',$('pos-customer-search').value);try{const r=await fetch(u,{headers:{Accept:'application/json'}}),data=await r.json();if(seq!==customerSeq)return;if(!r.ok)throw new Error(data.error||'Customer search failed.');$('pos-customer-results').replaceChildren();for(const c of data.customers){const b=document.createElement('button');b.type='button';b.className='button';b.textContent=c.name+(c.phone?' · '+c.phone:'');b.addEventListener('click',()=>{customer=c;customerLabel();$('pos-customer-dialog').close();queueQuote();});$('pos-customer-results').append(b);}if(!data.customers.length)$('pos-customer-results').textContent='No customers found.';}catch(e){$('pos-customer-results').textContent=e.message;}}

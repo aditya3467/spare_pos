@@ -13,6 +13,7 @@ $router->add('POST', '/categories', [App\Controllers\CategoryController::class, 
 $router->add('GET', '/staff', [App\Controllers\StaffController::class, 'index'], [AuthMiddleware::class, RoleMiddleware::class]);
 
 // Product catalogue; write routes retain CSRF and shop/permission middleware.
+$router->add('GET','/products/barcode-lookup',[App\Controllers\ProductController::class,'barcodeLookup'],[AuthMiddleware::class,App\Middleware\ProductMiddleware::class]);
 foreach ([['GET','/products','ProductController','index'],['GET','/products/form','ProductController','form'],['GET','/products/view','ProductController','details'],['POST','/products/save','ProductController','save'],['POST','/products/archive','ProductController','archive'],['GET','/products/import','ProductImportController','index'],['GET','/products/template','ProductImportController','template'],['GET','/products/import-report','ProductImportController','report'],['POST','/products/import-preview','ProductImportController','preview'],['POST','/products/import-commit','ProductImportController','commit']] as [$method,$path,$controller,$action]) {
  $middleware=[AuthMiddleware::class,App\Middleware\ProductMiddleware::class];if($method==='POST')$middleware[]=CsrfMiddleware::class;
  $router->add($method,$path,['App\\Controllers\\'.$controller,$action],$middleware);

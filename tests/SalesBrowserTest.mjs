@@ -17,6 +17,31 @@ try{
 
  await go('/pos');await until(`document.getElementById('pos-search')!==null`);
  check(await evaluate(`getComputedStyle(document.querySelector('.pos-layout')).gridTemplateColumns.split(' ').length===2`),'Desktop cart and catalogue side by side');
+ const scan = digits => `{
+  const code = ${JSON.stringify(digits)};
+  navigator.mediaDevices.getUserMedia = async () => {
+   const canvas = document.createElement('canvas');
+   canvas.width = 500;
+   canvas.height = 180;
+   const ctx = canvas.getContext('2d');
+   ctx.fillStyle = '#fff';
+   ctx.fillRect(0, 0, 500, 180);
+   const patterns = ['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
+   const left = [...code.slice(0, 4)].map(digit => patterns[digit]).join('');
+   const right = [...code.slice(4)].map(digit => patterns[digit]).join('').replace(/[01]/g, bit => bit === '0' ? '1' : '0');
+   const bits = '101' + left + '01010' + right + '101';
+   ctx.fillStyle = '#000';
+   [...bits].forEach((bit, index) => { if (bit === '1') ctx.fillRect(80 + index * 5, 10, 5, 160); });
+   return canvas.captureStream(10);
+  };
+  document.querySelector('[data-scan-barcode="pos-search"]').click();
+ }`;
+ await evaluate(scan('01234565'));
+ await until(`document.getElementById('pos-search-status').textContent==='Barcode matched.'`);
+ check(await evaluate(`document.querySelectorAll('.pos-result').length===1 && document.querySelector('.pos-result').textContent.includes('Sales Disc Pad') && document.getElementById('pos-item-count').textContent==='0 items'`),'POS scan shows the exact product without adding it to the bill');
+ await evaluate(scan('96385074'));
+ await until(`document.getElementById('pos-search-status').textContent==='No data available.'`);
+ check(await evaluate(`!document.querySelector('.pos-result') && !document.getElementById('barcode-scanner').open`),'Unknown POS scan clears stale results and shows the empty state');
  await evaluate(`window.posRequests=0;const oldFetch=fetch;window.fetch=(...args)=>{if(String(args[0]).includes('pos%2Fsearch'))window.posRequests++;return oldFetch(...args)};const q=document.getElementById('pos-search');q.value='OEM-SALE';q.dispatchEvent(new Event('input',{bubbles:true}))`);
  await new Promise(r=>setTimeout(r,100));check(await evaluate(`window.posRequests===0`),'Search debounce');await until(`document.querySelectorAll('.pos-result').length>=2`);
  const cardDetails=await evaluate(`(()=>{const c=[...document.querySelectorAll('.pos-result')].find(x=>x.querySelector('.pos-result-heading strong')?.textContent==='Sales Disc Pad');return {heading:c?.querySelector('.pos-result-heading strong')?.textContent,status:c?.querySelector('.pos-stock-status')?.textContent,price:c?.querySelector('.pos-result-price')?.textContent,stock:c?.querySelector('.pos-result-stock')?.textContent,card:c?.textContent}})()`);check(cardDetails.heading==='Sales Disc Pad'&&cardDetails.status==='In Stock'&&cardDetails.price.includes('₹118.00')&&/Available stock\d+ Item/.test(cardDetails.stock)&&!cardDetails.stock.includes('.000000')&&!cardDetails.card.includes('Product name'),'Search card hierarchy, actual price, clean stock label '+JSON.stringify(cardDetails));check(await evaluate(`(()=>{const c=[...document.querySelectorAll('.pos-result')].find(x=>x.querySelector('.pos-result-heading strong')?.textContent==='Sales Disc Pad');return c.querySelectorAll('.pos-bike-tag').length===4&&c.querySelector('.pos-bike-more')?.textContent==='+1 more'})()`),'Compatible bike tags are capped with overflow count');

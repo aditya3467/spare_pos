@@ -10,6 +10,7 @@ final class InventorySearchService {
  }
  public function listing(array $filters,int $limit=25):array {
   $where=['p.shop_id=?'];$args=[$this->shop];$query=self::normalize(is_string($filters['q']??null)?$filters['q']:'');
+  if(isset($filters['barcode'])){$where[]='p.barcode=?';$args[]=$filters['barcode'];}
   $barcode=is_string($filters['q']??null)?trim($filters['q']):'';
   $terms=[];$termArgs=[];
   $bikeText="LOWER(CONCAT(mf.name,' ',vm.name,' ',COALESCE(vv.name,''))) LIKE ?";

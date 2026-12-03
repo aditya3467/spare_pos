@@ -4,8 +4,7 @@
 <form method="post" action="<?= e(url('/inventory/post')) ?>" id="inventory-operation" class="surface inventory-operation"><input type="hidden" name="csrf" value="<?= e(csrf()) ?>"><input type="hidden" name="kind" value="<?= e($kind) ?>"><input type="hidden" name="request_key" value="<?= e($key) ?>"><input type="hidden" name="product_id" value="<?= (int)($product['id']??0) ?>"><input type="hidden" name="expected_quantity" value="<?= e((string)($product['quantity']??'0.000000')) ?>"><input type="hidden" name="confirmed" value="0"><?php if($original): ?><input type="hidden" name="movement_id" value="<?= (int)$original['id'] ?>"><?php endif; ?>
 <div class="product-fields"><label class="wide">Product search *<input type="search" id="inventory-product-search" placeholder="Type at least 2 characters: name, SKU, OEM, brand, barcode or bike" autocomplete="off" <?= $reversing?'disabled':'' ?>><span class="subtle-text" id="inventory-search-status" role="status"></span><span id="inventory-search-results"></span></label><?php if($kind==='in'): ?>
 <div class="barcode-field wide">
-    <label>Product barcode<input type="text" id="stock-barcode" maxlength="100" autocomplete="off" spellcheck="false"></label>
-    <button type="button" class="button" id="stock-barcode-find">Find barcode</button>
+    <input type="hidden" id="stock-barcode">
     <button type="button" class="button" data-scan-barcode="stock-barcode">Scan Barcode</button>
     <span class="subtle-text" id="stock-barcode-status" role="status"></span>
     <?php if(can($user,'products.manage')): ?><a class="text-link" id="stock-barcode-add" href="<?= e(url('/products/form')) ?>" hidden>Add New Product</a><?php endif; ?>

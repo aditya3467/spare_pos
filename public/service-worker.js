@@ -1,6 +1,6 @@
 /* Bump VERSION whenever any file in STATIC_ASSETS changes. Never add PHP or API URLs. */
 'use strict';
-const VERSION = '2026.12.04.5';
+const VERSION = '2026.12.04.8';
 const BASE = new URL('./', self.location.href);
 const CACHE_PREFIX = `spare-shell:${encodeURIComponent(BASE.pathname)}:`;
 const CACHE_NAME = CACHE_PREFIX + VERSION;

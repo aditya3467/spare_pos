@@ -15,6 +15,18 @@ final class ProductController extends Controller {
   }
   $notice=$_SESSION['product_notice']??'';unset($_SESSION['product_notice']);$masters=$this->masters();$this->page('products/index',compact('listing','filters','error','notice','masters'),'Products','Catalogue');
  }
+ public function barcodeLookup():void {
+  header('Content-Type: application/json');
+  try {
+   $match=$this->service()->findBarcode(ProductService::barcode($_GET['barcode']??null));
+   echo json_encode(['product'=>$match ? [
+    'id'=>(int)$match['id'],
+    'name'=>$match['name'],
+    'archived'=>!empty($match['archived_at']),
+    'url'=>url(empty($match['archived_at'])?'/products/form':'/products/view').'&id='.(int)$match['id'],
+   ] : null],JSON_THROW_ON_ERROR);
+  }catch(DomainException $e){http_response_code(422);echo json_encode(['error'=>$e->getMessage()]);}
+ }
  public function form():void {
   $id=ProductService::optionalId($_GET['id']??'');$duplicate=ProductService::optionalId($_GET['duplicate']??'');$error='';
   try{$product=$id?$this->service()->get($id):($duplicate?$this->service()->duplicate($duplicate):[]);if(!$id && !$duplicate && isset($_GET['barcode']))$product['barcode']=ProductService::barcode($_GET['barcode']);if($id && $product['archived_at'])throw new DomainException('Archived products cannot be edited.');}catch(DomainException $e){http_response_code(404);echo e($e->getMessage());return;}

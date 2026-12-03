@@ -94,12 +94,7 @@
    }
   }catch(error){if(current===version&&error.name!=='AbortError')barcodeStatus.textContent=error.message;}
  }
- barcode?.addEventListener('input',cancelLookup);
  barcode?.addEventListener('barcode-scanned',findBarcode);
- barcode?.addEventListener('keydown',event=>{
-  if(event.key==='Enter'){event.preventDefault();findBarcode();}
- });
- document.getElementById('stock-barcode-find')?.addEventListener('click',findBarcode);
  search.addEventListener('input',()=>{
   cancelLookup();const current=version;
   if(search.value.trim().length<2){status.textContent='Type at least 2 characters.';return;}
